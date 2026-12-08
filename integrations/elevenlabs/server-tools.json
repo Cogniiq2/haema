@@ -996,7 +996,7 @@
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_b8777aa2ef6a",
+            "action_id": "act_c17c5a195f22",
             "kind": "booking",
             "status": "pending_confirmation",
             "summary_de": "Neuer Termin: Plasmaspende am Montag, 14.12.2026 um 16:30 Uhr in Leipzig-Gohlis Arkaden.",
@@ -1122,7 +1122,7 @@
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_86068c8ddf34",
+            "action_id": "act_1367e62a9c07",
             "kind": "reschedule",
             "status": "pending_confirmation",
             "summary_de": "Termin HD-4584 verschieben – bisher: Plasmaspende am Montag, 14.12.2026 um 16:30 Uhr in Leipzig-Gohlis Arkaden; neu: Plasmaspende am Dienstag, 15.12.2026 um 14:15 Uhr in Leipzig-Markt.",
@@ -1238,7 +1238,7 @@
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_a0126b4eb285",
+            "action_id": "act_aa2156b738b9",
             "kind": "cancellation",
             "status": "pending_confirmation",
             "summary_de": "Termin HD-4584 stornieren: Plasmaspende am Dienstag, 15.12.2026 um 14:15 Uhr in Leipzig-Markt.",
@@ -1348,12 +1348,12 @@
           "title": "Booking committed",
           "request": {
             "conversation_id": "conv_example_0001",
-            "action_id": "act_b8777aa2ef6a"
+            "action_id": "act_c17c5a195f22"
           },
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_b8777aa2ef6a",
+            "action_id": "act_c17c5a195f22",
             "kind": "booking",
             "status": "executed",
             "result": "booked",
@@ -1463,12 +1463,12 @@
           "title": "Status before confirmation",
           "request": {
             "conversation_id": "conv_example_0001",
-            "action_id": "act_b8777aa2ef6a"
+            "action_id": "act_c17c5a195f22"
           },
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_b8777aa2ef6a",
+            "action_id": "act_c17c5a195f22",
             "kind": "booking",
             "status": "pending",
             "committed": false,
@@ -1959,7 +1959,7 @@
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_b8777aa2ef6a",
+        "action_id": "act_c17c5a195f22",
         "kind": "booking",
         "status": "pending_confirmation",
         "summary_de": "Neuer Termin: Plasmaspende am Montag, 14.12.2026 um 16:30 Uhr in Leipzig-Gohlis Arkaden.",
@@ -1975,12 +1975,12 @@
       "title": "Status before confirmation",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_b8777aa2ef6a"
+        "action_id": "act_c17c5a195f22"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_b8777aa2ef6a",
+        "action_id": "act_c17c5a195f22",
         "kind": "booking",
         "status": "pending",
         "committed": false,
@@ -1995,12 +1995,12 @@
       "title": "Booking committed",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_b8777aa2ef6a"
+        "action_id": "act_c17c5a195f22"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_b8777aa2ef6a",
+        "action_id": "act_c17c5a195f22",
         "kind": "booking",
         "status": "executed",
         "result": "booked",
@@ -2025,12 +2025,12 @@
       "title": "Repeated confirmation is replayed, not executed twice",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_b8777aa2ef6a"
+        "action_id": "act_c17c5a195f22"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_b8777aa2ef6a",
+        "action_id": "act_c17c5a195f22",
         "kind": "booking",
         "status": "executed",
         "result": "booked",
@@ -2145,7 +2145,7 @@
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_86068c8ddf34",
+        "action_id": "act_1367e62a9c07",
         "kind": "reschedule",
         "status": "pending_confirmation",
         "summary_de": "Termin HD-4584 verschieben – bisher: Plasmaspende am Montag, 14.12.2026 um 16:30 Uhr in Leipzig-Gohlis Arkaden; neu: Plasmaspende am Dienstag, 15.12.2026 um 14:15 Uhr in Leipzig-Markt.",
@@ -2161,12 +2161,12 @@
       "title": "Reschedule committed (same reference)",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_86068c8ddf34"
+        "action_id": "act_1367e62a9c07"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_86068c8ddf34",
+        "action_id": "act_1367e62a9c07",
         "kind": "reschedule",
         "status": "executed",
         "result": "rescheduled",
@@ -2244,7 +2244,7 @@
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_a0126b4eb285",
+        "action_id": "act_aa2156b738b9",
         "kind": "cancellation",
         "status": "pending_confirmation",
         "summary_de": "Termin HD-4584 stornieren: Plasmaspende am Dienstag, 15.12.2026 um 14:15 Uhr in Leipzig-Markt.",
@@ -2260,12 +2260,12 @@
       "title": "Cancellation committed",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_a0126b4eb285"
+        "action_id": "act_aa2156b738b9"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_a0126b4eb285",
+        "action_id": "act_aa2156b738b9",
         "kind": "cancellation",
         "status": "executed",
         "result": "cancelled",

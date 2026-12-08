@@ -1,83 +1,114 @@
-# Cogniiq × Haema — private demonstration
+# Cogniiq × Haema: private demonstration
 
 Private, synthetic concept demonstration: a personalised executive presentation, a custom voice-assistant
 interface (ElevenLabs Agents) and a live appointment workspace backed by an isolated SQLite database.
 
 **Not** an official Haema product, not connected to any productive system, synthetic data only.
-No Supabase, no n8n, no external database: the application is fully self-contained.
+No Supabase, no n8n, no external database. The application is self-contained.
+
+| Document | For |
+|---|---|
+| `docs/RELEASE_REPORT.md` | What is verified, what is blocked, release gate |
+| `docs/ELEVENLABS_FINAL_SETUP.md` | Configuring the agent so it matches the backend |
+| `docs/ELEVENLABS_TOOLS_REFERENCE.md` | The 13 tools with verified examples (generated) |
+| `integrations/elevenlabs/server-tools.json` | The same contract, machine-readable (generated) |
+| `docs/DEPLOYMENT.md` | Named Cloudflare Tunnel, start/stop, backup, reset |
+| `docs/REHEARSAL.md` | The rehearsal run and what counts as passed |
+| `docs/TEAMS_PRESENTATION.md` | Teams audio, attendee access, fallback plans |
 
 ## Architecture
 
 | Part | Implementation |
-| --- | --- |
-| Web app | Next.js 15 (App Router), React 19, TypeScript strict, plain CSS design system, self-hosted Geist + Newsreader |
+|---|---|
+| Web app | Next.js 15 (App Router), React 19, TypeScript strict, plain CSS design system, self-hosted fonts |
 | Database | SQLite through Node's built-in `node:sqlite` (WAL, `synchronous=FULL`), one file at `HAEMA_DB_PATH` |
 | Agent tools | 13 webhook endpoints `POST /api/tools/<name>`, `Authorization: Bearer $HAEMA_TOOL_TOKEN` |
-| Dashboard | `GET /api/dashboard` (read-only projection), polled every 2 s by the live workspace |
-| Voice | `@elevenlabs/react` 1.26; signed URL minted server-side by `POST /api/voice/signed-url` |
-| Access | Password login → HMAC-signed HttpOnly session cookie; separate admin password for `/admin` |
+| Dashboard | `GET /api/dashboard` (read-only projection of committed rows), polled every 2 s |
+| Voice | `@elevenlabs/react` 1.26, custom interface; signed URL issued server-side by `POST /api/voice/signed-url` |
+| Access | Access code → HMAC-signed HttpOnly session cookie. Roles: attendee (`viewer`) and presenter (`admin`) |
 
-SQLite needs **one long-running Node process with a persistent disk**. It is not suitable for serverless or
-ephemeral hosts (Vercel, Cloudflare Workers, Render free tier): data would be lost between invocations.
-
-### Safeguards enforced by the database itself
-- Capacity: `BEFORE INSERT/UPDATE` triggers abort with `SLOT_FULL`.
-- No duplicate/overlapping appointments: unique partial index (one active appointment per donor per day).
-- Synthetic data only: `CHECK (is_synthetic = 1)`, donor numbers must match `DEMO-%`, no contact or health columns.
-- Rescheduling is a single `UPDATE` of the same row inside `BEGIN IMMEDIATE` + savepoint: it moves or nothing changes.
-
-### Safeguards in the service layer
-Conversation-bound verification with expiry and lockout · two-step `prepare_*` → `confirm_action` with 5-minute
-expiry · idempotent replay of confirmations and `Idempotency-Key` support · `get_transaction_status` for timeout
-recovery · ownership checks that do not reveal whether a foreign appointment exists.
+SQLite needs **one long-running Node process with a persistent disk**. Not suitable for Vercel or Workers.
 
 ## Routes
-`/` presentation · `/demo` live workspace (Shift+P opens the presenter notes) · `/admin` status + dataset reset · `/login`
 
-## Run locally
+| Route | Who | What |
+|---|---|---|
+| `/login` | public | Access code. No names, no content. |
+| `/` | attendee, presenter | Personalised presentation |
+| `/demo` | attendee, presenter | Voice assistant and live appointment overview. Attendees see their own test profile; the presenter gets the notes drawer (Shift+P). |
+| `/admin` | presenter only | Command center: readiness, scenario guide, test profiles, checklist, backup, reset |
+| `/api/tools/*` | bearer token | The 13 agent tools |
+| `/api/health` | public | Liveness only |
+
+## Safeguards
+
+Database level: capacity triggers (`SLOT_FULL`), unique index "one active appointment per donor per day",
+`CHECK (is_synthetic = 1)`, donor numbers must match `DEMO-%`, no contact or health columns.
+
+Service level: verification bound to the conversation (30 min, lockout after 5 failures) · two-step
+`prepare_*` → `confirm_action` (5 min) · idempotent confirmation and `Idempotency-Key` · `get_transaction_status`
+for timeout recovery · identical answer for missing and foreign appointments · spoken names are never stored
+(voice registrations get a generated alias) · medical callbacks store a category only.
+
+The scheduling rules are demonstration rules of this synthetic backend, not Haema's operational rules.
+
+## Run
+
 ```bash
 npm ci
-npm run setup      # creates .env.local with random secrets and prints the two passwords
-npm run build
-npm start          # http://localhost:3000
 ```
-`npm run dev` works without any configuration (development-only passwords `demo` / `admin`).
-In production the app fails closed: without `SESSION_SECRET` and `DEMO_ACCESS_PASSWORD` nobody can log in.
 
-Attendee names: edit `config/presentation.json` or set `DEMO_ATTENDEES="A|B|C"` and restart. No rebuild needed.
-
-## Connect the voice agent
-1. Expose the app over HTTPS (see Deployment) and set `HAEMA_DEMO_BASE_URL`, `DEMO_ORIGIN_HOSTNAME`.
-2. Put `ELEVENLABS_API_KEY` into `.env.local` (server-side only).
-3. `npm run provision:agent -- --dry-run` to inspect, then `npm run provision:agent` to create the 13 tools and
-   set prompt + first message on the agent. (Alternative: configure the agent through the ElevenLabs dashboard
-   from `elevenlabs/system_prompt.md` and `elevenlabs/tools.json`.)
-4. In the ElevenLabs dashboard: enable authentication (signed URLs), add English as additional language with
-   language detection, choose voice and LLM, add the site hostname to the allowlist.
-5. Restart the app and run the manual voice checklist in `docs/REHEARSAL.md`.
-
-## Deployment
-**A · Presenter machine + Cloudflare Tunnel (no cost, recommended for the meeting).**
-The site runs on `http://localhost:3000` on the presenting MacBook (microphone works on localhost; the UI does not
-depend on the tunnel). Only the agent's webhooks travel through the tunnel:
 ```bash
-cloudflared tunnel --url http://localhost:3000     # prints an https://….trycloudflare.com URL
+npm run setup
 ```
-Use that URL as `HAEMA_DEMO_BASE_URL`. A quick-tunnel URL changes on every start, so re-run
-`npm run provision:agent` after restarting it, or create a named tunnel on a Cogniiq subdomain for a stable URL.
-Everything behind the URL is still protected (session cookie or bearer token).
 
-**B · Any existing server with Docker and a volume.**
 ```bash
-docker build -t haema-demo .
-docker run -d --name haema-demo -p 127.0.0.1:3310:3000 -v haema-demo-data:/data --env-file .env.production haema-demo
+npm run demo
 ```
-Put it behind the existing HTTPS reverse proxy on its own hostname. Rollback: `docker stop haema-demo`.
+
+`npm run setup` writes `.env.local` with random secrets (the two access codes are in that file).
+`npm run demo` validates, builds, starts, checks and, if configured, runs the tunnel. Stop with
+`bash scripts/stop.sh`. Details in `docs/DEPLOYMENT.md`.
+
+`npm run dev` works without configuration (development-only codes `demo` / `admin`). In production the app
+fails closed without `SESSION_SECRET` and `DEMO_ACCESS_PASSWORD`.
+
+Attendee names: `config/presentation.json` or `DEMO_ATTENDEES="A|B|C"`, then restart.
+
+## Test data
+
+| Profiles | Numbers | Use |
+|---|---|---|
+| Presenter | DEMO-1001 to 1004 | No appointments at start. Main scenario. Shown only in `/admin` and the presenter drawer. |
+| Attendees | DEMO-1101 to 1106 | One plasma appointment each. Assigned one per browser at login. |
+| Background | DEMO-2001 to 2018 | Fill the calendar |
+| Voice registrations | DEMO-3001 and up | Created by `register_new_donor`, removed by reset |
+
+Calendar: weekdays 09.12. to 18.12.2026, three Leipzig centers, plasma / Vollblut / Ersttermin.
+Pinned: Mon 14.12. Markt has no plasma slot from 16:00, Gohlis 16:30 and Connewitz 17:15 are free;
+Tue 15.12. Markt 14:15 is free.
 
 ## Tests
+
 ```bash
-npm test                 # 20 backend integration tests (in-memory + file databases)
+npm test
+```
+
+30 integration tests: backend rules, concurrency, isolation, replay, and the contract file against the code.
+
+```bash
 npm run typecheck
-# end-to-end (needs a running server with the passwords view-pass / admin-pass and Playwright available):
+```
+
+```bash
 BASE_URL=http://localhost:3100 HAEMA_TOOL_TOKEN=… SESSION_SECRET=… npm run test:e2e
 ```
+
+71 browser and HTTP checks against a running server started with the access codes `view-pass` / `admin-pass`
+and no ElevenLabs credentials. Needs Playwright.
+
+```bash
+npm run contracts:build
+```
+
+Regenerates the contract JSON and the tool reference after any backend change.
