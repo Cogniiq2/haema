@@ -5,10 +5,12 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "NODE_OPTIONS=--disable-warning=ExperimentalWarning next start",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "provision:agent": "node scripts/provision-agent.mjs"
+    "provision:agent": "node scripts/provision-agent.mjs",
+    "setup": "node scripts/setup-env.mjs",
+    "test:e2e": "node tests/e2e.mjs"
   },
   "engines": {
     "node": ">=22.13"

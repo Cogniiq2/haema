@@ -160,7 +160,7 @@ export default function OpsPanel({ onStatus }: { onStatus?: (s: { ok: boolean; l
       <div className="centers">
         {data.centers.map((c) => (
           <div className="center" key={c.id}>
-            <div><h3>{c.name}</h3><small>{dayAppts.filter((a) => a.centerId === c.id && a.status === "confirmed").length} Termine am {weekdayDeShort(sel)} {formatDayShortDe(sel)} · synthetisch</small></div>
+            <div><h3>{c.name}</h3><small>{(() => { const n = dayAppts.filter((a) => a.centerId === c.id && a.status === "confirmed").length; return `${n} ${n === 1 ? "Termin" : "Termine"} · ${weekdayDeShort(sel)} ${formatDayShortDe(sel)}`; })()}</small></div>
             {(() => { const free = daySlots.filter((s) => s.centerId === c.id && !s.past).reduce((t, s) => t + Math.max(0, s.capacity - s.booked), 0); return (
               <div className={`fig${Object.keys(marks).length ? " bump" : ""}`} key={free}><b className="tnum">{free}</b><small>frei</small></div>
             ); })()}
@@ -188,9 +188,9 @@ export default function OpsPanel({ onStatus }: { onStatus?: (s: { ok: boolean; l
                 const shown = occ.find((a) => a.live) ?? (full ? occ[0] : undefined);
                 return (
                   <div key={s.id} className={`slot${full ? " full" : ""}${s.past ? " past" : ""}`}
-                    aria-label={`${timeOf(s.startsAt)} Uhr, ${DONATION_LABEL_DE[s.type]}, ${full ? "belegt" : s.past ? "vergangen" : "frei"}`}>
+                    aria-label={`${timeOf(s.startsAt)} Uhr, ${DONATION_LABEL_DE[s.type]}, ${full ? "belegt" : s.past ? "vergangen" : `frei (${s.capacity - s.booked} von ${s.capacity})`}`}>
                     <time>{timeOf(s.startsAt)}</time>{SHORT_TYPE[s.type]}
-                    {s.capacity > 1 && <span className="cap tnum">{s.booked}/{s.capacity}</span>}
+                    {s.capacity > 1 && <span className="cap" aria-hidden="true">{Array.from({ length: s.capacity }, (_, i) => <i key={i} className={i < s.booked ? "on" : ""} />)}</span>}
                     {shown && (
                       <span key={shown.id} ref={(el) => { if (el) els.current.set(shown.id, el); }}
                         className={`who${shown.live ? " voice" : ""}${marks[shown.id] === "booked" ? " enter" : marks[shown.id] === "moved" ? " hl" : ""}`}>
@@ -217,7 +217,7 @@ export default function OpsPanel({ onStatus }: { onStatus?: (s: { ok: boolean; l
                     <tr key={a.id} className={`${a.status === "cancelled" ? "cancelled" : ""}${marks[a.id] ? " hl" : ""}`}>
                       <td className="donor">{a.donor}{a.live && <span className="livemark">Live</span>}<small className="tnum">{a.reference}</small></td>
                       <td>{DONATION_LABEL_DE[a.type]}</td>
-                      <td>{a.centerName}</td>
+                      <td>{a.centerName.replace("Leipzig-", "")}</td>
                       <td className="opt tnum">{formatDayDe(a.day)}</td>
                       <td className="when tnum">{timeOf(a.startsAt)}{a.previous && a.status === "confirmed" && <small>zuvor {timeOf(a.previous.startsAt)} · {a.previous.centerName.replace("Leipzig-", "")}</small>}</td>
                       <td><span className={`pill${a.status === "cancelled" ? " cancelled" : a.rescheduled ? " moved" : ""}`}>{a.status === "cancelled" ? "Storniert" : a.rescheduled ? "Verschoben" : "Bestätigt"}</span></td>
@@ -238,7 +238,7 @@ export default function OpsPanel({ onStatus }: { onStatus?: (s: { ok: boolean; l
                   return (
                     <li key={e.id} className={newEvents.current.has(e.id) ? "new" : ""}>
                       <Icon />
-                      <div><b>{title}</b><small>{[e.donor, e.detail].filter(Boolean).join(" · ")}</small>{e.previousDetail && <small><s>{e.previousDetail}</s></small>}</div>
+                      <div><b>{title}</b><small>{[e.donor, e.detail].filter(Boolean).join(" · ")}</small>{e.previousDetail && <small className="prev">zuvor: {e.previousDetail}</small>}</div>
                       <time dateTime={e.at}>{clock(e.at)}</time>
                     </li>
                   );
