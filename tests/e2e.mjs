@@ -3,6 +3,13 @@ import { mkdirSync } from "node:fs"; mkdirSync(process.env.SHOT_DIR || "./test-r
 import { createRequire } from "node:module"; import { readdirSync, readFileSync, statSync } from "node:fs"; import { join } from "node:path";
 const { chromium } = createRequire((process.env.PWROOT || process.cwd()) + "/")("playwright");
 const S = process.env.SHOT_DIR || "./test-results", base = process.env.BASE_URL || "http://localhost:3100", TOKEN = process.env.HAEMA_TOOL_TOKEN;
+// Test isolation: this suite writes scripted bookings and evidence. It must only
+// ever run against a local server that uses its own throw-away database.
+// Port 3000 is the live demo (scripts/start.sh) and is always refused.
+if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(base) || new URL(base).port === "3000" || process.env.HAEMA_E2E_CONFIRM_TEST_DB !== "1") {
+  console.error("Refusing to run: BASE_URL must be a local test server (not port 3000) started with its own HAEMA_DB_PATH, and HAEMA_E2E_CONFIRM_TEST_DB=1 must be set.");
+  process.exit(2);
+}
 let pass = 0, fail = 0;
 const ok = (c, name, extra = "") => { c ? pass++ : fail++; console.log(`${c ? "PASS" : "FAIL"}  ${name}${extra ? "  — " + extra : ""}`); };
 const tool = async (name, body, headers = {}) => (await fetch(`${base}/api/tools/${name}`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) })).json();
@@ -150,15 +157,23 @@ const admin = await browser.newContext({ viewport: { width: 1440, height: 900 } 
 await ap.goto(base + "/admin"); await ap.fill("#pw", "admin-pass"); await ap.click("button[type=submit]"); await ap.waitForURL(base + "/admin");
 await ap.waitForSelector(".ready li[data-s]");
 const item = async (key) => (await ap.evaluate(() => fetch("/api/admin/readiness").then((r) => r.json()))).items.find((i) => i.key === key);
-ok((await item("voice_tool_call")).state === "not_tested" && (await item("voice_commit")).state === "not_tested", "scripted webhook calls alone are not shown as voice evidence");
+ok((await item("voice_commit")).state === "not_tested" && !(await item("voice_tool_call")), "scripted webhook calls alone are not shown as voice evidence");
 ok((await item("db")).state === "ready" && (await item("probe_signed_url")).state === "not_configured" && (await item("probe_public")).state === "not_configured", "readiness: database verified; ElevenLabs and public address honestly 'not configured'");
 ok((await item("fixtures")).detail.includes("verändert"), "readiness reports that the dataset differs from the initial fixtures");
 const probed = await ap.evaluate(() => fetch("/api/admin/readiness", { method: "POST" }).then((r) => r.json()));
 ok(probed.items.find((i) => i.key === "last_check").state === "ready" && probed.items.find((i) => i.key === "probe_signed_url").state === "not_configured", "connection check runs and does not turn unconfigured items green");
 const liveConv = "conv_live_" + Date.now();
 await page.evaluate((id) => fetch("/api/voice/heartbeat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: true, conversationId: id }) }), liveConv);
-await tool("get_centers", { conversation_id: liveConv });
-ok((await item("voice_tool_call")).state === "ready", "tool call for a browser-reported conversation is recorded as voice evidence");
+{ // A scripted booking under a browser-reported conversation id must still not turn the voice gate green.
+  const reg = await tool("register_new_donor", { conversation_id: liveConv });
+  const av = await tool("check_availability", { center: "gohlis", date: "2026-12-15", donation_type: "ersttermin" });
+  const slotId = av.available_slots?.[0]?.slot_id;
+  const prep = slotId ? await tool("prepare_booking", { conversation_id: liveConv, slot_id: slotId }) : {};
+  const conf = prep.action_id ? await tool("confirm_action", { conversation_id: liveConv, action_id: prep.action_id }) : {};
+  ok(reg.ok && conf.ok && conf.status === "executed", "scripted booking under a browser-reported conversation id is committed", JSON.stringify(conf).slice(0, 120));
+  const vc = await item("voice_commit");
+  ok(vc.state === "not_tested", "simulated voice evidence never satisfies the live voice readiness gate", vc.detail);
+}
 await page.evaluate((id) => fetch("/api/voice/heartbeat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: false, conversationId: id }) }), liveConv);
 const backup = await ap.evaluate(() => fetch("/api/admin/backup", { method: "POST" }).then((r) => r.json()));
 ok(backup.ok === true && /^backups\/haema-demo-\d{8}-\d{6}\.db$/.test(backup.file), "admin backup writes a database copy on the server", backup.file);
@@ -172,7 +187,7 @@ ok(authed.every((c) => c === 404), "database file, env file and config are not d
 const contract = JSON.parse(readFileSync(new URL("../integrations/elevenlabs/server-tools.json", import.meta.url), "utf8"));
 let contractOk = 0;
 for (const t of contract.tools) {
-  const r = await fetch(`${base}${t.path}`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...t.examples.success.request, ...(t.dynamic_variables.length ? { conversation_id: "conv_contract_" + Date.now() } : {}) }) });
+  const r = await fetch(`${base}${t.path}`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...t.examples.success.request, conversation_id: "conv_contract_" + Date.now() }) });
   const b = await r.json();
   if (r.status === 200 && typeof b.ok === "boolean" && (b.ok || b.error?.code in t.error_codes)) contractOk++; else console.log("   contract mismatch:", t.name, r.status, JSON.stringify(b).slice(0, 160));
 }
@@ -194,10 +209,10 @@ ok(await ap.locator("button:has-text('Zurücksetzen')").isDisabled(), "reset but
 await ap.fill(".danger input", "ZURÜCKSETZEN"); await ap.click("button:has-text('Zurücksetzen')"); await ap.waitForSelector(".admin p[role=status]");
 ok((await ap.locator(".admin p[role=status]").innerText()).includes("nicht möglich"), "reset refused while agent activity is recent (409)");
 await ap.screenshot({ path: `${S}/state-admin.png` });
-console.log("waiting 21 s for the activity guard…"); await ap.waitForTimeout(21000);
+console.log("waiting 31 s for the activity guard…"); await ap.waitForTimeout(31000);
 await ap.fill(".danger input", "ZURÜCKSETZEN"); await ap.click("button:has-text('Zurücksetzen')");
 await ap.waitForFunction(() => document.querySelector(".admin p[role=status]")?.textContent.includes("zurückgesetzt"), null, { timeout: 8000 });
-ok((await item("fixtures")).detail.includes("Ausgangszustand") && (await item("voice_tool_call")).state === "ready", "reset restores the initial fixtures and keeps recorded evidence");
+ok((await item("fixtures")).detail.includes("Ausgangszustand") && (await item("voice_commit")).state === "not_tested", "reset restores the initial fixtures; voice gate stays unverified");
 await page.waitForFunction(() => document.querySelectorAll(".timeline li").length === 0, null, { timeout: 8000 });
 ok(await page.locator(".toast").count() === 0 && await page.locator(".who.voice").count() === 0, "after admin reset the live view returns to the seed state without change notifications");
 ok(errors.length === 0, "no browser console/page errors", errors.join(" | "));

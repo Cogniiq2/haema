@@ -542,6 +542,8 @@ table.appts { width: 100%; border-collapse: collapse; font-size: 14px; }
 .profile { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-dark); display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13.5px; color: #d7d6d0; line-height: 1.4; }
 .profile .k { flex-basis: 100%; font-size: 11.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted-dark); }
 .profile b { font-weight: 500; color: var(--ivory); }
+.profile .hint { flex-basis: 100%; font-size: 12.5px; color: var(--muted-dark); }
+.profile-note { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line-dark); font-size: 12.5px; color: var(--muted-dark); line-height: 1.4; }
 .tnum { font-variant-numeric: tabular-nums; }
 
 /* ── Presenter command center ─────────────────────────────────────────────── */
@@ -590,3 +592,5 @@ table.appts { width: 100%; border-collapse: collapse; font-size: 14px; }
 @media (max-width: 1024px) { .ws-main { grid-template-columns: minmax(0, 1fr); } .voice, .ops { min-width: 0; } }
 @media (max-width: 560px) { .admin h1 { font-size: 30px; overflow-wrap: anywhere; } }
 @media (max-width: 1024px) { .ws { overflow-x: clip; } .days { max-width: 100%; overflow-x: auto; scrollbar-width: none; } }
+/* Very short viewports (≤ 740 px): keep the credentials, drop the first-time hint line. */
+@media (max-height: 740px) { .profile .hint { display: none; } }

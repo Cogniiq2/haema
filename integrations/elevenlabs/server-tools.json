@@ -13,16 +13,34 @@
   "authentication": {
     "header": "Authorization",
     "value": "Bearer {{HAEMA_TOOL_TOKEN}}",
-    "note": "Same token for all 13 tools. Store it as a secret in ElevenLabs. The endpoints accept no cookie or interactive login; without a valid token they answer 401."
+    "elevenlabs_header_value": {
+      "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+    },
+    "note": "Same token for all 13 tools. Create ONE ElevenLabs workspace secret whose value is the text 'Bearer ' followed by HAEMA_TOOL_TOKEN (the bare token is accepted as well) and reference it in every tool's Authorization header via its secret_id. The token never appears in a tool definition. Without a valid token the endpoints answer 401."
   },
   "conversation_identifier": {
     "parameter": "conversation_id",
     "dynamic_variable": "system__conversation_id",
     "pattern": "^[A-Za-z0-9_.:-]{6,128}$",
-    "note": "Must be configured as a dynamic variable on the tool parameter so the ElevenLabs platform fills it in. It must not be a value the language model writes. Verification, pending actions and registrations are bound to it.",
+    "note": "Sent by all 13 tools as a body property bound to the system dynamic variable (dynamic_variable: 'system__conversation_id', no description), so the platform fills it in and the language model cannot write it. Verification, pending actions and registrations are bound to it; read-only tools receive it for traceability and ignore it.",
     "required_by": [
       "verify_donor",
       "register_new_donor",
+      "get_donor_appointments",
+      "prepare_booking",
+      "prepare_reschedule",
+      "prepare_cancellation",
+      "confirm_action",
+      "get_transaction_status",
+      "request_medical_callback"
+    ],
+    "sent_by": [
+      "get_current_datetime",
+      "get_centers",
+      "verify_donor",
+      "register_new_donor",
+      "check_availability",
+      "find_alternative_slots",
       "get_donor_appointments",
       "prepare_booking",
       "prepare_reschedule",
@@ -67,8 +85,20 @@
       "path": "/api/tools/get_current_datetime",
       "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/get_current_datetime",
       "authentication_header": "Authorization: Bearer {{HAEMA_TOOL_TOKEN}}",
-      "parameters": [],
-      "dynamic_variables": [],
+      "parameters": [
+        {
+          "name": "conversation_id",
+          "type": "string",
+          "required": false,
+          "description": "Trusted conversation identifier. Ignored by this read-only tool.",
+          "filled_by": "platform",
+          "dynamic_variable": "system__conversation_id"
+        }
+      ],
+      "dynamic_variables": [
+        "system__conversation_id"
+      ],
+      "conversation_required": false,
       "confirmation": "None.",
       "timeout_seconds": 20,
       "idempotency": "Read-only. Safe to repeat.",
@@ -175,16 +205,30 @@
         "name": "get_current_datetime",
         "description": "Returns the current date, time and weekday in Europe/Berlin, the next ten calendar days and the range of the synthetic demo calendar. Call this before resolving any relative date such as 'Montag', 'morgen' or 'next Tuesday'.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/get_current_datetime",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
-            "required": [],
-            "properties": {}
+            "description": "Arguments for get_current_datetime.",
+            "required": [
+              "conversation_id"
+            ],
+            "properties": {
+              "conversation_id": {
+                "type": "string",
+                "dynamic_variable": "system__conversation_id"
+              }
+            }
           }
         }
       }
@@ -198,8 +242,20 @@
       "path": "/api/tools/get_centers",
       "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/get_centers",
       "authentication_header": "Authorization: Bearer {{HAEMA_TOOL_TOKEN}}",
-      "parameters": [],
-      "dynamic_variables": [],
+      "parameters": [
+        {
+          "name": "conversation_id",
+          "type": "string",
+          "required": false,
+          "description": "Trusted conversation identifier. Ignored by this read-only tool.",
+          "filled_by": "platform",
+          "dynamic_variable": "system__conversation_id"
+        }
+      ],
+      "dynamic_variables": [
+        "system__conversation_id"
+      ],
+      "conversation_required": false,
       "confirmation": "None.",
       "timeout_seconds": 20,
       "idempotency": "Read-only. Safe to repeat.",
@@ -267,16 +323,30 @@
         "name": "get_centers",
         "description": "Lists the three Leipzig demonstration centers and which donation types exist in the synthetic calendar. Contains no addresses or opening hours.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/get_centers",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
-            "required": [],
-            "properties": {}
+            "description": "Arguments for get_centers.",
+            "required": [
+              "conversation_id"
+            ],
+            "properties": {
+              "conversation_id": {
+                "type": "string",
+                "dynamic_variable": "system__conversation_id"
+              }
+            }
           }
         }
       }
@@ -309,7 +379,7 @@
           "name": "conversation_id",
           "type": "string",
           "required": true,
-          "description": "Trusted conversation identifier.",
+          "description": "Trusted conversation identifier. Required by the server.",
           "filled_by": "platform",
           "dynamic_variable": "system__conversation_id"
         }
@@ -317,6 +387,7 @@
       "dynamic_variables": [
         "system__conversation_id"
       ],
+      "conversation_required": true,
       "confirmation": "None. Writes only the verification state of this conversation.",
       "timeout_seconds": 20,
       "idempotency": "Safe to repeat. Five failed attempts lock verification for the conversation.",
@@ -372,14 +443,21 @@
         "name": "verify_donor",
         "description": "Verifies a returning donor by donor number and date of birth and binds the verification to this conversation for 30 minutes. Required before reading, booking, rescheduling or cancelling appointments.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/verify_donor",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for verify_donor.",
             "required": [
               "donor_number",
               "birth_date",
@@ -406,7 +484,7 @@
     {
       "name": "register_new_donor",
       "purpose": "Synthetic first-time donor registration",
-      "description": "Creates a synthetic first-time donor profile under a server-generated alias and verifies the caller for this conversation. The spoken name is never stored. First-time donors can only book donation_type 'ersttermin'.",
+      "description": "Creates a fictional first-time donor profile for this conversation and verifies the caller. Takes no personal data: donor number, alias and a fictional date of birth are generated by the server and returned. Never ask the caller for their real name, date of birth or contact details. First-time donors can only book donation_type 'ersttermin'.",
       "access": "write",
       "method": "POST",
       "path": "/api/tools/register_new_donor",
@@ -414,24 +492,10 @@
       "authentication_header": "Authorization: Bearer {{HAEMA_TOOL_TOKEN}}",
       "parameters": [
         {
-          "name": "birth_date",
-          "type": "string",
-          "required": true,
-          "description": "Date of birth as YYYY-MM-DD (fictional).",
-          "filled_by": "agent"
-        },
-        {
-          "name": "first_name",
-          "type": "string",
-          "required": false,
-          "description": "Optional first name, used only to address the caller. It is not stored.",
-          "filled_by": "agent"
-        },
-        {
           "name": "conversation_id",
           "type": "string",
           "required": true,
-          "description": "Trusted conversation identifier.",
+          "description": "Trusted conversation identifier. Required by the server.",
           "filled_by": "platform",
           "dynamic_variable": "system__conversation_id"
         }
@@ -439,54 +503,47 @@
       "dynamic_variables": [
         "system__conversation_id"
       ],
-      "confirmation": "Ask the caller whether a test profile should be created before calling.",
+      "conversation_required": true,
+      "confirmation": "Ask the caller whether a fictional test profile should be created before calling.",
       "timeout_seconds": 20,
-      "idempotency": "One profile per conversation. Repeating the call with the same birth date returns the same profile (replayed: true).",
-      "agent_after_success": "Tell the caller their test donor number once, then offer an 'ersttermin'. Do not promise an immediate plasma donation.",
-      "agent_after_failure": "BIRTH_DATE_OUT_OF_RANGE: make no eligibility statement; offer a callback by staff. REGISTRATION_LIMIT: explain that no further test profiles can be created right now.",
+      "idempotency": "One profile per conversation. Repeating the call returns the same profile (replayed: true).",
+      "agent_after_success": "Read donor_number and birth_date_de back once as the caller's fictional test credentials, then offer an 'ersttermin'. Do not promise an immediate plasma donation.",
+      "agent_after_failure": "REGISTRATION_LIMIT: explain that no further test profiles can be created right now.",
       "error_codes": {
         "INVALID_CONVERSATION": "conversation_id missing or malformed. Configuration error: the dynamic variable is not mapped.",
-        "INVALID_BIRTH_DATE": "birth_date not readable.",
-        "BIRTH_DATE_OUT_OF_RANGE": "Demo rule: age 18 to 100.",
-        "ALREADY_REGISTERED": "A different profile was already created in this conversation.",
         "REGISTRATION_LIMIT": "Demo limit of voice-created profiles reached; presenter must reset."
       },
       "examples": {
         "success": {
           "scenario_step": "s27",
-          "title": "First-time donor test profile",
+          "title": "First-time donor: server-generated fictional profile",
           "request": {
-            "conversation_id": "conv_example_0002",
-            "first_name": "Kim",
-            "birth_date": "1999-05-20"
+            "conversation_id": "conv_example_0002"
           },
           "http_status": 200,
           "response": {
             "ok": true,
             "registered": true,
             "donor_number": "DEMO-3001",
-            "first_name": "Kim",
             "profile_alias": "Robin Beispiel",
+            "birth_date": "1984-05-26",
+            "birth_date_de": "26.05.1984",
             "is_first_time_donor": true,
             "next_step": "First-time donors book donation_type 'ersttermin'. The caller is now verified for this conversation.",
-            "data_notice": "Synthetic test profile. The spoken name is not stored; the profile is saved under a generated alias."
+            "data_notice": "Server-generated fictional profile. Read the donor number and fictional date of birth back so the caller can use them later. Never ask for the caller's real name, date of birth or contact details."
           }
         },
         "failure": {
           "scenario_step": "s26",
-          "title": "Under 18",
-          "request": {
-            "conversation_id": "conv_example_0002",
-            "first_name": "Kim",
-            "birth_date": "2012-05-20"
-          },
+          "title": "Conversation id not mapped",
+          "request": {},
           "http_status": 200,
           "response": {
             "ok": false,
             "error": {
-              "code": "BIRTH_DATE_OUT_OF_RANGE",
-              "message": "Für die Registrierung in der Demonstration ist ein Alter ab 18 Jahren erforderlich.",
-              "agent_hint": "Do not make any medical eligibility statement. Offer a callback by staff."
+              "code": "INVALID_CONVERSATION",
+              "message": "Die Gesprächskennung fehlt oder ist ungültig.",
+              "agent_hint": "conversation_id must be the dynamic variable system__conversation_id."
             }
           }
         }
@@ -494,29 +551,27 @@
       "elevenlabs_tool_config": {
         "type": "webhook",
         "name": "register_new_donor",
-        "description": "Creates a synthetic first-time donor profile under a server-generated alias and verifies the caller for this conversation. The spoken name is never stored. First-time donors can only book donation_type 'ersttermin'.",
+        "description": "Creates a fictional first-time donor profile for this conversation and verifies the caller. Takes no personal data: donor number, alias and a fictional date of birth are generated by the server and returned. Never ask the caller for their real name, date of birth or contact details. First-time donors can only book donation_type 'ersttermin'.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/register_new_donor",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for register_new_donor.",
             "required": [
-              "birth_date",
               "conversation_id"
             ],
             "properties": {
-              "birth_date": {
-                "type": "string",
-                "description": "Date of birth as YYYY-MM-DD (fictional)."
-              },
-              "first_name": {
-                "type": "string",
-                "description": "Optional first name, used only to address the caller. It is not stored."
-              },
               "conversation_id": {
                 "type": "string",
                 "dynamic_variable": "system__conversation_id"
@@ -570,9 +625,20 @@
           "required": false,
           "description": "Optional latest start time, HH:MM (24h).",
           "filled_by": "agent"
+        },
+        {
+          "name": "conversation_id",
+          "type": "string",
+          "required": false,
+          "description": "Trusted conversation identifier. Ignored by this read-only tool.",
+          "filled_by": "platform",
+          "dynamic_variable": "system__conversation_id"
         }
       ],
-      "dynamic_variables": [],
+      "dynamic_variables": [
+        "system__conversation_id"
+      ],
+      "conversation_required": false,
       "confirmation": "None.",
       "timeout_seconds": 20,
       "idempotency": "Read-only. Safe to repeat. Availability can change between calls.",
@@ -634,18 +700,26 @@
         "name": "check_availability",
         "description": "Returns the free appointment slots at one center on one date for one donation type, optionally inside a time window. This and find_alternative_slots are the only sources of availability. May be called before verification.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/check_availability",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for check_availability.",
             "required": [
               "center",
               "date",
-              "donation_type"
+              "donation_type",
+              "conversation_id"
             ],
             "properties": {
               "center": {
@@ -667,6 +741,10 @@
               "latest_time": {
                 "type": "string",
                 "description": "Optional latest start time, HH:MM (24h)."
+              },
+              "conversation_id": {
+                "type": "string",
+                "dynamic_variable": "system__conversation_id"
               }
             }
           }
@@ -717,9 +795,20 @@
           "required": false,
           "description": "Optional latest start time, HH:MM (24h).",
           "filled_by": "agent"
+        },
+        {
+          "name": "conversation_id",
+          "type": "string",
+          "required": false,
+          "description": "Trusted conversation identifier. Ignored by this read-only tool.",
+          "filled_by": "platform",
+          "dynamic_variable": "system__conversation_id"
         }
       ],
-      "dynamic_variables": [],
+      "dynamic_variables": [
+        "system__conversation_id"
+      ],
+      "conversation_required": false,
       "confirmation": "The caller must have agreed to look at other centers.",
       "timeout_seconds": 20,
       "idempotency": "Read-only. Safe to repeat.",
@@ -799,17 +888,25 @@
         "name": "find_alternative_slots",
         "description": "Searches the other Leipzig centers for free slots on the same date and time window. If the same day has nothing, it also returns slots on the next two demo days. Call only after the caller agreed to consider another center.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/find_alternative_slots",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for find_alternative_slots.",
             "required": [
               "date",
-              "donation_type"
+              "donation_type",
+              "conversation_id"
             ],
             "properties": {
               "date": {
@@ -831,6 +928,10 @@
               "latest_time": {
                 "type": "string",
                 "description": "Optional latest start time, HH:MM (24h)."
+              },
+              "conversation_id": {
+                "type": "string",
+                "dynamic_variable": "system__conversation_id"
               }
             }
           }
@@ -851,7 +952,7 @@
           "name": "conversation_id",
           "type": "string",
           "required": true,
-          "description": "Trusted conversation identifier.",
+          "description": "Trusted conversation identifier. Required by the server.",
           "filled_by": "platform",
           "dynamic_variable": "system__conversation_id"
         }
@@ -859,6 +960,7 @@
       "dynamic_variables": [
         "system__conversation_id"
       ],
+      "conversation_required": true,
       "confirmation": "None.",
       "timeout_seconds": 20,
       "idempotency": "Read-only. Safe to repeat.",
@@ -918,14 +1020,21 @@
         "name": "get_donor_appointments",
         "description": "Lists the upcoming confirmed appointments of the donor verified in this conversation. A conversation can only ever read its own verified donor.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/get_donor_appointments",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for get_donor_appointments.",
             "required": [
               "conversation_id"
             ],
@@ -960,7 +1069,7 @@
           "name": "conversation_id",
           "type": "string",
           "required": true,
-          "description": "Trusted conversation identifier.",
+          "description": "Trusted conversation identifier. Required by the server.",
           "filled_by": "platform",
           "dynamic_variable": "system__conversation_id"
         }
@@ -968,6 +1077,7 @@
       "dynamic_variables": [
         "system__conversation_id"
       ],
+      "conversation_required": true,
       "confirmation": "Step 1 of 2. Read summary_de or summary_en aloud and ask for an explicit yes.",
       "timeout_seconds": 20,
       "idempotency": "A new prepare_* call supersedes the previous pending action of the conversation. The pending action expires after 300 seconds.",
@@ -996,7 +1106,7 @@
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_c17c5a195f22",
+            "action_id": "act_4445ea24ec68",
             "kind": "booking",
             "status": "pending_confirmation",
             "summary_de": "Neuer Termin: Plasmaspende am Montag, 14.12.2026 um 16:30 Uhr in Leipzig-Gohlis Arkaden.",
@@ -1028,14 +1138,21 @@
         "name": "prepare_booking",
         "description": "Prepares a booking for the verified donor and returns a summary plus an action_id. Nothing is booked yet. The booking happens only through confirm_action after the caller's explicit yes.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/prepare_booking",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for prepare_booking.",
             "required": [
               "slot_id",
               "conversation_id"
@@ -1082,7 +1199,7 @@
           "name": "conversation_id",
           "type": "string",
           "required": true,
-          "description": "Trusted conversation identifier.",
+          "description": "Trusted conversation identifier. Required by the server.",
           "filled_by": "platform",
           "dynamic_variable": "system__conversation_id"
         }
@@ -1090,6 +1207,7 @@
       "dynamic_variables": [
         "system__conversation_id"
       ],
+      "conversation_required": true,
       "confirmation": "Step 1 of 2. Read the summary (old and new appointment) and ask for an explicit yes.",
       "timeout_seconds": 20,
       "idempotency": "Supersedes the previous pending action. Expires after 300 seconds.",
@@ -1122,7 +1240,7 @@
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_1367e62a9c07",
+            "action_id": "act_3e715f2737ea",
             "kind": "reschedule",
             "status": "pending_confirmation",
             "summary_de": "Termin HD-4584 verschieben – bisher: Plasmaspende am Montag, 14.12.2026 um 16:30 Uhr in Leipzig-Gohlis Arkaden; neu: Plasmaspende am Dienstag, 15.12.2026 um 14:15 Uhr in Leipzig-Markt.",
@@ -1154,14 +1272,21 @@
         "name": "prepare_reschedule",
         "description": "Prepares moving an existing appointment of the verified donor to a new slot of the same donation type. Nothing changes yet. The move is executed atomically by confirm_action: the appointment keeps its reference, and the old place is released only if the new one is taken.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/prepare_reschedule",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for prepare_reschedule.",
             "required": [
               "new_slot_id",
               "conversation_id"
@@ -1205,7 +1330,7 @@
           "name": "conversation_id",
           "type": "string",
           "required": true,
-          "description": "Trusted conversation identifier.",
+          "description": "Trusted conversation identifier. Required by the server.",
           "filled_by": "platform",
           "dynamic_variable": "system__conversation_id"
         }
@@ -1213,6 +1338,7 @@
       "dynamic_variables": [
         "system__conversation_id"
       ],
+      "conversation_required": true,
       "confirmation": "Step 1 of 2. Read the summary and ask for an explicit yes.",
       "timeout_seconds": 20,
       "idempotency": "Supersedes the previous pending action. Expires after 300 seconds.",
@@ -1238,7 +1364,7 @@
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_aa2156b738b9",
+            "action_id": "act_667ceec00d6c",
             "kind": "cancellation",
             "status": "pending_confirmation",
             "summary_de": "Termin HD-4584 stornieren: Plasmaspende am Dienstag, 15.12.2026 um 14:15 Uhr in Leipzig-Markt.",
@@ -1270,14 +1396,21 @@
         "name": "prepare_cancellation",
         "description": "Prepares the cancellation of an appointment of the verified donor. Nothing is cancelled yet; confirm_action executes it after the caller's explicit yes.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/prepare_cancellation",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for prepare_cancellation.",
             "required": [
               "conversation_id"
             ],
@@ -1316,7 +1449,7 @@
           "name": "conversation_id",
           "type": "string",
           "required": true,
-          "description": "Trusted conversation identifier.",
+          "description": "Trusted conversation identifier. Required by the server.",
           "filled_by": "platform",
           "dynamic_variable": "system__conversation_id"
         }
@@ -1324,6 +1457,7 @@
       "dynamic_variables": [
         "system__conversation_id"
       ],
+      "conversation_required": true,
       "confirmation": "Step 2 of 2. Requires the caller's explicit yes in the turn immediately before.",
       "timeout_seconds": 20,
       "idempotency": "Idempotent per action_id: repeating the call returns the stored outcome with replayed: true and never executes twice. After a timeout call get_transaction_status instead of preparing again.",
@@ -1348,12 +1482,12 @@
           "title": "Booking committed",
           "request": {
             "conversation_id": "conv_example_0001",
-            "action_id": "act_c17c5a195f22"
+            "action_id": "act_4445ea24ec68"
           },
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_c17c5a195f22",
+            "action_id": "act_4445ea24ec68",
             "kind": "booking",
             "status": "executed",
             "result": "booked",
@@ -1394,14 +1528,21 @@
         "name": "confirm_action",
         "description": "Executes the prepared booking, rescheduling or cancellation in one database transaction. Call only after the caller said yes to the summary. status 'executed' is the only proof that something was saved.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "disable_during_tool",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/confirm_action",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for confirm_action.",
             "required": [
               "conversation_id"
             ],
@@ -1440,7 +1581,7 @@
           "name": "conversation_id",
           "type": "string",
           "required": true,
-          "description": "Trusted conversation identifier.",
+          "description": "Trusted conversation identifier. Required by the server.",
           "filled_by": "platform",
           "dynamic_variable": "system__conversation_id"
         }
@@ -1448,6 +1589,7 @@
       "dynamic_variables": [
         "system__conversation_id"
       ],
+      "conversation_required": true,
       "confirmation": "None.",
       "timeout_seconds": 20,
       "idempotency": "Read-only. Safe to repeat.",
@@ -1463,12 +1605,12 @@
           "title": "Status before confirmation",
           "request": {
             "conversation_id": "conv_example_0001",
-            "action_id": "act_c17c5a195f22"
+            "action_id": "act_4445ea24ec68"
           },
           "http_status": 200,
           "response": {
             "ok": true,
-            "action_id": "act_c17c5a195f22",
+            "action_id": "act_4445ea24ec68",
             "kind": "booking",
             "status": "pending",
             "committed": false,
@@ -1498,14 +1640,21 @@
         "name": "get_transaction_status",
         "description": "Reports whether a prepared action was committed. Use it whenever a confirm_action response was unclear, timed out or failed technically, before telling the caller anything and before any retry.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/get_transaction_status",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for get_transaction_status.",
             "required": [
               "conversation_id"
             ],
@@ -1544,7 +1693,7 @@
           "name": "conversation_id",
           "type": "string",
           "required": true,
-          "description": "Trusted conversation identifier.",
+          "description": "Trusted conversation identifier. Required by the server.",
           "filled_by": "platform",
           "dynamic_variable": "system__conversation_id"
         }
@@ -1552,6 +1701,7 @@
       "dynamic_variables": [
         "system__conversation_id"
       ],
+      "conversation_required": true,
       "confirmation": "Ask the caller whether a callback is wanted before calling.",
       "timeout_seconds": 20,
       "idempotency": "A repeated request with the same category within 10 minutes returns the existing reference (replayed: true).",
@@ -1600,14 +1750,21 @@
         "name": "request_medical_callback",
         "description": "Records a simulated callback request for qualified staff when the caller asks a medical or eligibility question. Stores only a category, never free text. No real person is notified.",
         "response_timeout_secs": 20,
+        "execution_mode": "immediate",
+        "tool_error_handling_mode": "passthrough",
+        "interruption_mode": "allow",
         "api_schema": {
           "url": "{{HAEMA_DEMO_BASE_URL}}/api/tools/request_medical_callback",
           "method": "POST",
+          "content_type": "application/json",
           "request_headers": {
-            "Authorization": "Bearer {{HAEMA_TOOL_TOKEN}}"
+            "Authorization": {
+              "secret_id": "{{HAEMA_TOOL_SECRET_ID}}"
+            }
           },
           "request_body_schema": {
             "type": "object",
+            "description": "Arguments for request_medical_callback.",
             "required": [
               "category",
               "conversation_id"
@@ -1959,7 +2116,7 @@
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_c17c5a195f22",
+        "action_id": "act_4445ea24ec68",
         "kind": "booking",
         "status": "pending_confirmation",
         "summary_de": "Neuer Termin: Plasmaspende am Montag, 14.12.2026 um 16:30 Uhr in Leipzig-Gohlis Arkaden.",
@@ -1975,12 +2132,12 @@
       "title": "Status before confirmation",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_c17c5a195f22"
+        "action_id": "act_4445ea24ec68"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_c17c5a195f22",
+        "action_id": "act_4445ea24ec68",
         "kind": "booking",
         "status": "pending",
         "committed": false,
@@ -1995,12 +2152,12 @@
       "title": "Booking committed",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_c17c5a195f22"
+        "action_id": "act_4445ea24ec68"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_c17c5a195f22",
+        "action_id": "act_4445ea24ec68",
         "kind": "booking",
         "status": "executed",
         "result": "booked",
@@ -2025,12 +2182,12 @@
       "title": "Repeated confirmation is replayed, not executed twice",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_c17c5a195f22"
+        "action_id": "act_4445ea24ec68"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_c17c5a195f22",
+        "action_id": "act_4445ea24ec68",
         "kind": "booking",
         "status": "executed",
         "result": "booked",
@@ -2145,7 +2302,7 @@
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_1367e62a9c07",
+        "action_id": "act_3e715f2737ea",
         "kind": "reschedule",
         "status": "pending_confirmation",
         "summary_de": "Termin HD-4584 verschieben – bisher: Plasmaspende am Montag, 14.12.2026 um 16:30 Uhr in Leipzig-Gohlis Arkaden; neu: Plasmaspende am Dienstag, 15.12.2026 um 14:15 Uhr in Leipzig-Markt.",
@@ -2161,12 +2318,12 @@
       "title": "Reschedule committed (same reference)",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_1367e62a9c07"
+        "action_id": "act_3e715f2737ea"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_1367e62a9c07",
+        "action_id": "act_3e715f2737ea",
         "kind": "reschedule",
         "status": "executed",
         "result": "rescheduled",
@@ -2244,7 +2401,7 @@
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_aa2156b738b9",
+        "action_id": "act_667ceec00d6c",
         "kind": "cancellation",
         "status": "pending_confirmation",
         "summary_de": "Termin HD-4584 stornieren: Plasmaspende am Dienstag, 15.12.2026 um 14:15 Uhr in Leipzig-Markt.",
@@ -2260,12 +2417,12 @@
       "title": "Cancellation committed",
       "request": {
         "conversation_id": "conv_example_0001",
-        "action_id": "act_aa2156b738b9"
+        "action_id": "act_667ceec00d6c"
       },
       "http_status": 200,
       "response": {
         "ok": true,
-        "action_id": "act_aa2156b738b9",
+        "action_id": "act_667ceec00d6c",
         "kind": "cancellation",
         "status": "executed",
         "result": "cancelled",
@@ -2306,19 +2463,15 @@
       "id": "s26",
       "tool": "register_new_donor",
       "kind": "failure",
-      "title": "Under 18",
-      "request": {
-        "conversation_id": "conv_example_0002",
-        "first_name": "Kim",
-        "birth_date": "2012-05-20"
-      },
+      "title": "Conversation id not mapped",
+      "request": {},
       "http_status": 200,
       "response": {
         "ok": false,
         "error": {
-          "code": "BIRTH_DATE_OUT_OF_RANGE",
-          "message": "Für die Registrierung in der Demonstration ist ein Alter ab 18 Jahren erforderlich.",
-          "agent_hint": "Do not make any medical eligibility statement. Offer a callback by staff."
+          "code": "INVALID_CONVERSATION",
+          "message": "Die Gesprächskennung fehlt oder ist ungültig.",
+          "agent_hint": "conversation_id must be the dynamic variable system__conversation_id."
         }
       }
     },
@@ -2326,22 +2479,21 @@
       "id": "s27",
       "tool": "register_new_donor",
       "kind": "success",
-      "title": "First-time donor test profile",
+      "title": "First-time donor: server-generated fictional profile",
       "request": {
-        "conversation_id": "conv_example_0002",
-        "first_name": "Kim",
-        "birth_date": "1999-05-20"
+        "conversation_id": "conv_example_0002"
       },
       "http_status": 200,
       "response": {
         "ok": true,
         "registered": true,
         "donor_number": "DEMO-3001",
-        "first_name": "Kim",
         "profile_alias": "Robin Beispiel",
+        "birth_date": "1984-05-26",
+        "birth_date_de": "26.05.1984",
         "is_first_time_donor": true,
         "next_step": "First-time donors book donation_type 'ersttermin'. The caller is now verified for this conversation.",
-        "data_notice": "Synthetic test profile. The spoken name is not stored; the profile is saved under a generated alias."
+        "data_notice": "Server-generated fictional profile. Read the donor number and fictional date of birth back so the caller can use them later. Never ask for the caller's real name, date of birth or contact details."
       }
     },
     {

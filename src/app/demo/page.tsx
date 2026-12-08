@@ -1,8 +1,8 @@
 import { cookies } from "next/headers";
 import DemoWorkspace from "@/components/demo/DemoWorkspace";
-import { readSession, SESSION_COOKIE } from "@/lib/server/auth";
+import { PROFILE_COOKIE, readSession, SESSION_COOKIE, verifyProfile } from "@/lib/server/auth";
 import { ANCHOR_DAY } from "@/lib/server/db";
-import { allAttendeeProfiles, attendeeProfile, presenterProfiles, PROFILE_COOKIE } from "@/lib/server/profile";
+import { allAttendeeProfiles, attendeeProfile, presenterProfiles } from "@/lib/server/profile";
 import { addDays, formatDayShortDe, weekdayDeShort } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -24,5 +24,5 @@ export default async function Demo() {
       { label: `${d(tue)} · Markt`, value: "14:15 frei" },
     ],
   } : null;
-  return <DemoWorkspace presenter={presenter} profile={role === "admin" ? null : attendeeProfile(jar.get(PROFILE_COOKIE)?.value)} />;
+  return <DemoWorkspace presenter={presenter} profile={role === "admin" ? null : attendeeProfile(await verifyProfile(jar.get(PROFILE_COOKIE)?.value))} />;
 }

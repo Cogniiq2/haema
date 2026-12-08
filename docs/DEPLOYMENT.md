@@ -18,15 +18,24 @@ ElevenLabs tools  ──https──▶        "                       "         
 
 ## Hostname
 
-Suggested: `haema-demo.cogniiq.de`. Availability could **not** be verified from the development
+Preferred: `haema-demo.cogniiq.de`. Availability could **not** be verified from the development
 environment (no external DNS there). Check before use:
 
 ```bash
 dig +short haema-demo.cogniiq.de
 ```
 
-No output means no record exists. Also look at the DNS list of `cogniiq.de` in the Cloudflare dashboard.
-The route command below refuses to overwrite an existing record, so it cannot damage one.
+```bash
+dig +short CNAME haema-demo.cogniiq.de
+```
+
+No output from both means no record exists. Also look at the DNS list of `cogniiq.de` in the Cloudflare
+dashboard. If the name is taken, use `haema-demo-1012.cogniiq.de` (or any unused name) and replace the
+hostname in every command and file below. Never pass `--overwrite-dns`: without it, `route dns` refuses
+to touch an existing record, so it cannot damage one.
+
+Prerequisite: `cogniiq.de` is a zone in your Cloudflare account. If it is not, a named tunnel cannot
+publish a hostname under it; ask before changing nameservers, that is out of scope.
 
 ## One-time setup
 
@@ -35,8 +44,17 @@ brew install cloudflared
 ```
 
 ```bash
+ls ~/.cloudflared/
+```
+
+If `cert.pem` already exists there (another tunnel on this Mac), skip the login: it is already
+authorised for your account. Otherwise:
+
+```bash
 cloudflared tunnel login
 ```
+
+and pick the `cogniiq.de` zone in the browser window.
 
 ```bash
 cloudflared tunnel create haema-demo
@@ -48,6 +66,43 @@ cloudflared tunnel route dns haema-demo haema-demo.cogniiq.de
 
 This creates one new tunnel and one new CNAME. It changes no existing tunnel, Worker or record.
 Named tunnels are part of Cloudflare's free plan.
+
+Tunnel configuration (one hostname → one local port, everything else 404):
+
+```bash
+cloudflared tunnel info haema-demo
+```
+
+Note the tunnel ID it prints, then:
+
+```bash
+cp deploy/cloudflared/haema-demo.yml.example ~/.cloudflared/haema-demo.yml
+```
+
+```bash
+open -e ~/.cloudflared/haema-demo.yml
+```
+
+Replace `<USER>` with your macOS user name and `<TUNNEL-ID>` with the ID. Result:
+
+```yaml
+tunnel: haema-demo
+credentials-file: /Users/<USER>/.cloudflared/<TUNNEL-ID>.json
+ingress:
+  - hostname: haema-demo.cogniiq.de
+    service: http://127.0.0.1:3000
+  - service: http_status:404
+```
+
+Validate it (prints the rules, changes nothing):
+
+```bash
+cloudflared tunnel --config ~/.cloudflared/haema-demo.yml ingress validate
+```
+
+`scripts/start.sh` uses `~/.cloudflared/<CLOUDFLARE_TUNNEL_NAME>.yml` automatically (or
+`CLOUDFLARED_CONFIG`), refuses to start the tunnel if the file does not point at `127.0.0.1:<PORT>`,
+and falls back to `--url` only when no config file exists.
 
 Then in the project:
 
@@ -103,9 +158,19 @@ From a phone on mobile data, not on your Wi-Fi:
 | Backup | `/admin` → "Datenbank sichern" | Consistent copy in `data/backups/`. Never downloadable. |
 | Manual backup | Stop the app, copy `data/haema-demo.db` | |
 | Restore | Stop the app, replace `data/haema-demo.db` with a backup, delete `-wal`/`-shm` files next to it | |
-| Reset | `/admin` → type `ZURÜCKSETZEN` | Restores the seed. Refused during a conversation or within 20 s of a tool call. Check evidence is kept. |
+| Reset | `/admin` → type `ZURÜCKSETZEN` | Restores the seed. Refused while a conversation runs or connects, and within 30 s of a tool call (`HAEMA_RESET_QUIET_SECONDS`). Check evidence is kept. |
 
 There is no automatic reset, not on restart and not on deploy.
+
+## Test data never touches the demo database
+
+| Kind | Database | Can it reach the live demo? |
+|---|---|---|
+| `npm test` (unit, contract) | in-memory / temp files | No |
+| `tests/e2e.mjs` | must be started with its own `HAEMA_DB_PATH` on a port other than 3000 | Refuses to run against port 3000 or a non-local URL, and without `HAEMA_E2E_CONFIRM_TEST_DB=1` |
+| Readiness "real voice booking" | live DB meta | Only after ElevenLabs confirms the conversation for the configured agent; scripted calls stay unverified |
+
+Never point `HAEMA_DB_PATH` of a test server at `data/haema-demo.db`.
 
 ## Local use on the Mac
 

@@ -6,6 +6,9 @@ import { test } from "node:test";
 import { openDatabase, resetDatabase, setClockForTests, type DB } from "../src/lib/server/db";
 import { dashboardSnapshot } from "../src/lib/server/dashboard";
 import { runTool, TOOLS } from "../src/lib/server/tools";
+import { readCandidates, recordToolCall, resetVerificationThrottleForTests, verifiedVoice, verifyVoiceCandidates } from "../src/lib/server/evidence";
+import { readiness } from "../src/lib/server/readiness";
+import { activeVoiceCount, markVoiceActive, reserveConversation, resetVoiceRegistryForTests, voiceActive } from "../src/lib/server/voice";
 
 type R = Record<string, any>;
 let t0 = Date.parse("2026-12-10T11:00:00Z"); // Thu 10.12.2026 12:00 Berlin
@@ -247,16 +250,18 @@ test("pending actions expire and are superseded", () => {
 
 test("first-time registration is synthetic, idempotent and limited to Ersttermin", () => {
   const db = fresh(), c = conv();
-  const args = { conversation_id: c, first_name: "Theo", last_name: "Testfall", birth_date: "1999-05-20" };
+  const args = { conversation_id: c };
   const r1 = call(db, "register_new_donor", args), r2 = call(db, "register_new_donor", args);
   assert.match(r1.donor_number, /^DEMO-3\d{3}$/);
+  assert.match(r1.birth_date, /^19(7[89]|8\d|9[0-7])-\d{2}-\d{2}$/); assert.ok(r1.profile_alias);
+  // The generated credentials work for a later verification in a new conversation.
+  assert.equal(call(db, "verify_donor", { conversation_id: conv(), donor_number: r1.donor_number, birth_date: r1.birth_date }).verified, true);
   assert.equal(r2.replayed, true); assert.equal(r2.donor_number, r1.donor_number);
   assert.equal((db.prepare("SELECT COUNT(*) n FROM donors WHERE origin='voice'").get() as R).n, 1);
   assert.equal(call(db, "prepare_booking", { conversation_id: c, slot_id: slot(db, "gohlis", MON, "16:30") }).error.code, "FIRST_TIME_REQUIRES_ERSTTERMIN");
   const first = call(db, "check_availability", { center: "gohlis", date: MON, donation_type: "ersttermin" });
   assert.ok(first.count >= 1);
   assert.equal(book(db, c, first.available_slots[0].slot_id).result, "booked");
-  assert.equal(call(db, "register_new_donor", { ...args, conversation_id: conv(), birth_date: "2015-01-01" }).error.code, "BIRTH_DATE_OUT_OF_RANGE");
   const c3 = conv(); verify(db, c3);
   assert.equal(call(db, "prepare_booking", { conversation_id: c3, slot_id: first.available_slots[0].slot_id }).error.code, "ERSTTERMIN_ONLY_FOR_NEW_DONORS");
 });
@@ -371,16 +376,16 @@ test("cancellation replay: capacity is released exactly once and only after the 
   assert.equal(call(db, "get_transaction_status", { conversation_id: a, action_id: p.action_id }).committed, true);
 });
 
-test("spoken names are never persisted: voice registrations are stored under a generated alias", () => {
+test("registration accepts no personal data: supplied names, dates or contacts are ignored and never stored", () => {
   const db = fresh(), c = conv();
-  const r = call(db, "register_new_donor", { conversation_id: c, first_name: "Zacharias", last_name: "Echtmann", birth_date: "1994-02-11" });
-  assert.equal(r.ok, true); assert.equal(r.first_name, "Zacharias"); assert.ok(r.profile_alias);
+  const r = call(db, "register_new_donor", { conversation_id: c, first_name: "Zacharias", last_name: "Echtmann", birth_date: "1994-02-11", phone: "+49 170 0000000", email: "z.echtmann@example.org" });
+  assert.equal(r.ok, true); assert.ok(r.profile_alias); assert.notEqual(r.birth_date, "1994-02-11");
+  assert.ok(!("first_name" in r));
   const dump = JSON.stringify([db.prepare("SELECT * FROM donors").all(), db.prepare("SELECT * FROM events").all(), db.prepare("SELECT * FROM requests").all(), db.prepare("SELECT * FROM pending_actions").all()]);
-  assert.ok(!dump.includes("Zacharias") && !dump.includes("Echtmann"));
+  for (const v of ["Zacharias", "Echtmann", "1994-02-11", "0000000", "example.org"]) assert.ok(!dump.includes(v), v);
   const row = db.prepare("SELECT first_name, last_name, is_synthetic FROM donors WHERE donor_number = ?").get(r.donor_number) as R;
   assert.equal(`${row.first_name} ${row.last_name}`, r.profile_alias); assert.equal(row.is_synthetic, 1);
-  // No name at all is fine, too.
-  assert.equal(call(db, "register_new_donor", { conversation_id: conv(), birth_date: "1990-01-01" }).ok, true);
+  assert.equal(call(db, "register_new_donor", { conversation_id: conv() }).ok, true);
 });
 
 test("attendee test profiles: distinct returning donors, each with one movable plasma appointment; fixtures untouched", () => {
@@ -422,4 +427,80 @@ test("reset restores the dataset but keeps check evidence; it does not run on op
   assert.equal((db.prepare("SELECT COUNT(*) n FROM appointments WHERE reference = ?").get(ref) as R).n, 0);
   assert.equal((db.prepare("SELECT value FROM meta WHERE key='ev_probe_public'").get() as R).value, '{"ok":true}');
   db.close(); rmSync(dir, { recursive: true, force: true });
+});
+
+test("readiness integrity: a committed booking is only voice evidence after ElevenLabs confirms the conversation for the configured agent", async () => {
+  const env = { ...process.env };
+  const db = fresh();
+  const gate = () => readiness(db).items.find((i) => i.key === "voice_commit")!;
+  const donors = [["1001", "1990-03-14"], ["1002", "1985-07-22"], ["1003", "1978-11-05"]] as const;
+  let k = 0;
+  const freeSlot = () => (db.prepare(`SELECT s.id FROM slots s WHERE s.day = ? AND s.donation_type = 'plasma'
+    AND s.capacity > (SELECT COUNT(*) FROM appointments a WHERE a.slot_id = s.id AND a.status = 'confirmed') ORDER BY s.starts_at DESC LIMIT 1`).get(TUE) as { id: number }).id;
+  const commit = (c: string) => {
+    markVoiceActive(true, c, "test"); markVoiceActive(false, c, "test");
+    const [n, b] = donors[k++]!; verify(db, c, n, b);
+    const res = book(db, c, freeSlot());
+    recordToolCall(db, "confirm_action", { conversation_id: c }, res);
+    return res;
+  };
+  try {
+    // 1. Scripted: no credentials → never green, even with a browser-reported id and a committed booking.
+    delete process.env.ELEVENLABS_API_KEY; delete process.env.HAEMA_DEMO_AGENT_ID;
+    const c1 = "conv_scripted_0001";
+    assert.equal(commit(c1).status, "executed");
+    assert.equal(readCandidates(db).length, 1);
+    await verifyVoiceCandidates(db, { force: true, fetchImpl: async () => { throw new Error("must not be called"); } });
+    assert.equal(gate().state, "not_tested");
+
+    // 2. Credentials present, ElevenLabs reports a different agent → rejected.
+    process.env.ELEVENLABS_API_KEY = "test-key"; process.env.HAEMA_DEMO_AGENT_ID = "agent_haema01";
+    const calls: string[] = [];
+    const fake = (agent: string | null, status = 200) => (async (url: string | URL | Request) => {
+      calls.push(String(url));
+      return new Response(agent ? JSON.stringify({ agent_id: agent, conversation_id: String(url).split("/").pop(), status: "done" }) : "{}", { status });
+    }) as typeof fetch;
+    await verifyVoiceCandidates(db, { force: true, fetchImpl: fake("agent_other99") });
+    assert.equal(gate().state, "not_tested"); assert.equal(readCandidates(db)[0]!.result, "rejected");
+    assert.match(calls[0]!, /^https:\/\/api\.elevenlabs\.io\/v1\/convai\/conversations\/conv_scripted_0001$/);
+
+    // 3. Unknown conversation (404) → rejected, never green.
+    const c2 = "conv_unknown_0002"; commit(c2);
+    await verifyVoiceCandidates(db, { force: true, fetchImpl: fake(null, 404) });
+    assert.equal(gate().state, "not_tested");
+
+    // 4. ElevenLabs confirms the conversation for the configured agent → green.
+    const c3 = "conv_real_0003"; commit(c3);
+    await verifyVoiceCandidates(db, { force: true, fetchImpl: fake("agent_haema01") });
+    assert.equal(gate().state, "ready"); assert.equal(verifiedVoice(db)!.conversation_id, c3);
+
+    // 5. Evidence is bound to the agent: a different configured agent is not green.
+    process.env.HAEMA_DEMO_AGENT_ID = "agent_newagent";
+    assert.equal(gate().state, "not_tested");
+
+    // 6. A tool call whose conversation id no browser reported is not even a candidate.
+    const before = readCandidates(db).length;
+    const c4 = "conv_curl_only_0004"; verify(db, c4, "1004", "1992-01-30");
+    recordToolCall(db, "confirm_action", { conversation_id: c4 }, book(db, c4, freeSlot()));
+    assert.equal(readCandidates(db).length, before);
+  } finally {
+    process.env = env; resetVerificationThrottleForTests();
+  }
+});
+
+test("conversation limit: slots are reserved before a signed URL is issued; each browser counts once; resets see connecting conversations", () => {
+  resetVoiceRegistryForTests();
+  assert.equal(reserveConversation("browser-a", 2), true);
+  assert.equal(reserveConversation("browser-b", 2), true);
+  assert.equal(reserveConversation("browser-c", 2), false, "third simultaneous start is refused");
+  assert.equal(reserveConversation("browser-a", 2), true, "the same browser may retry");
+  assert.equal(voiceActive(), true, "a connecting conversation blocks a reset");
+  markVoiceActive(true, "conv_a_000001", "browser-a");
+  markVoiceActive(true, "conv_a_000001", "browser-a");
+  assert.equal(activeVoiceCount(), 2);
+  markVoiceActive(false, null, "browser-b"); // cancelled start releases its slot
+  assert.equal(reserveConversation("browser-c", 2), true);
+  markVoiceActive(false, "conv_a_000001", "browser-a"); markVoiceActive(false, null, "browser-c");
+  assert.equal(voiceActive(), false);
+  resetVoiceRegistryForTests();
 });

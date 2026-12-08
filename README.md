@@ -94,18 +94,20 @@ Tue 15.12. Markt 14:15 is free.
 npm test
 ```
 
-30 integration tests: backend rules, concurrency, isolation, replay, and the contract file against the code.
+33 integration tests: backend rules, concurrency, isolation, replay, synthetic registration, readiness integrity, conversation limit, and the contract file against the code and the official ElevenLabs webhook schema rules.
 
 ```bash
 npm run typecheck
 ```
 
 ```bash
-BASE_URL=http://localhost:3100 HAEMA_TOOL_TOKEN=… SESSION_SECRET=… npm run test:e2e
+BASE_URL=http://localhost:3100 HAEMA_E2E_CONFIRM_TEST_DB=1 HAEMA_TOOL_TOKEN=… SESSION_SECRET=… npm run test:e2e
 ```
 
-71 browser and HTTP checks against a running server started with the access codes `view-pass` / `admin-pass`
-and no ElevenLabs credentials. Needs Playwright.
+72 browser and HTTP checks against a **separate test server**: its own `HAEMA_DB_PATH` (never
+`data/haema-demo.db`), a port other than 3000, access codes `view-pass` / `admin-pass`, no ElevenLabs
+credentials. The suite refuses to run against port 3000, a non-local URL, or without
+`HAEMA_E2E_CONFIRM_TEST_DB=1`. Needs Playwright.
 
 ```bash
 npm run contracts:build

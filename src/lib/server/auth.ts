@@ -45,6 +45,21 @@ export async function readSession(token: string | undefined): Promise<Role | nul
     return p.exp > Date.now() && (p.r === "viewer" || p.r === "admin") ? p.r : null;
   } catch { return null; }
 }
+// ── Attendee profile assignment ─────────────────────────────────────────────
+// The index of the synthetic profile assigned to an attendee browser travels in
+// its own HMAC-signed cookie, so it survives a re-login but cannot be edited to
+// view another attendee's profile.
+export const PROFILE_COOKIE = "hd_profile";
+export async function signProfile(index: number): Promise<string> {
+  return `${index}.${await hmac(authConfig().secret, `profile:${index}`)}`;
+}
+export async function verifyProfile(value: string | undefined): Promise<number | null> {
+  const cfg = authConfig();
+  const m = value?.match(/^(\d{1,2})\.([\w-]+)$/);
+  if (!m || !cfg.configured) return null;
+  return (await safeEqual(m[2]!, await hmac(cfg.secret, `profile:${m[1]}`))) ? Number(m[1]) : null;
+}
+
 export const cookieOptions = () => ({
   httpOnly: true, secure: isProd(), sameSite: "lax" as const, path: "/", maxAge: SESSION_HOURS * 3600,
 });

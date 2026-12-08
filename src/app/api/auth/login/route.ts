@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { db, getMeta, setMeta, tx, ATTENDEE_DONORS } from "@/lib/server/db";
-import { PROFILE_COOKIE } from "@/lib/server/profile";
-import { authConfig, clientIp, cookieOptions, createSession, rateLimit, safeEqual, sameOrigin, SESSION_COOKIE } from "@/lib/server/auth";
+import { authConfig, clientIp, cookieOptions, createSession, PROFILE_COOKIE, rateLimit, safeEqual, sameOrigin, SESSION_COOKIE, signProfile, verifyProfile } from "@/lib/server/auth";
 
 export const runtime = "nodejs";
 
@@ -25,14 +24,16 @@ export async function POST(req: Request) {
   res.cookies.set(SESSION_COOKIE, await createSession(role), cookieOptions());
   // Each attendee browser gets its own synthetic test donor (round-robin), so
   // attendees never share a verification identity. Presenters see all profiles.
-  const current = req.headers.get("cookie")?.match(new RegExp(`${PROFILE_COOKIE}=(\\d)`))?.[1];
-  if (role === "viewer" && current === undefined) {
+  // A valid signed assignment is kept on re-login; anything else is replaced.
+  const raw = req.headers.get("cookie")?.match(new RegExp(`(?:^|;\\s*)${PROFILE_COOKIE}=([^;]+)`))?.[1];
+  const current = await verifyProfile(raw ? decodeURIComponent(raw) : undefined);
+  if (role === "viewer" && (current === null || current >= ATTENDEE_DONORS.length)) {
     const idx = tx(db(), () => {
       const n = Number(getMeta(db(), "keep_attendee_counter") ?? "0");
       setMeta(db(), "keep_attendee_counter", String(n + 1));
       return n % ATTENDEE_DONORS.length;
     });
-    res.cookies.set(PROFILE_COOKIE, String(idx), { ...cookieOptions(), maxAge: 14 * 86_400 });
+    res.cookies.set(PROFILE_COOKIE, await signProfile(idx), { ...cookieOptions(), maxAge: 14 * 86_400 });
   }
   return res;
 }

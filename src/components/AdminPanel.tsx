@@ -76,7 +76,7 @@ export default function AdminPanel({ presenterDonors, attendeeDonors }: { presen
   };
   const reset = () => post("/api/admin/reset", { confirm: text },
     () => "Der synthetische Datensatz wurde auf den Ausgangszustand zurückgesetzt.",
-    (c) => c === "session_active" ? "Zurücksetzen nicht möglich: Es läuft gerade ein Gespräch oder ein Vorgang des Assistenten. Bitte in etwa 20 Sekunden erneut versuchen." : "Das Zurücksetzen ist fehlgeschlagen.");
+    (c) => c === "session_active" ? "Zurücksetzen nicht möglich: Es läuft gerade ein Gespräch oder ein Vorgang des Assistenten. Bitte in etwa einer halben Minute erneut versuchen." : "Das Zurücksetzen ist fehlgeschlagen.");
   const backup = () => post("/api/admin/backup", {}, (b) => `Sicherung erstellt: data/${b.file ?? ""}`, () => "Die Sicherung ist fehlgeschlagen.");
   const endVoice = () => {
     try { const ch = new BroadcastChannel("haema-voice"); ch.postMessage("end"); ch.close(); setMsg({ ok: true, t: "Gespräche in den geöffneten Tabs dieses Browsers wurden beendet." }); }

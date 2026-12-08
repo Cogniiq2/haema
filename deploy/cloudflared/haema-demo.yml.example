@@ -1,0 +1,12 @@
+# cloudflared configuration for the Haema demonstration (named tunnel).
+# Copy to ~/.cloudflared/haema-demo.yml and replace the two <…> values:
+#   <TUNNEL-ID>   shown by: cloudflared tunnel info haema-demo
+#   <USER>        your macOS user name (echo $USER)
+# Publishes exactly one hostname to exactly one local port. Everything else → 404.
+tunnel: haema-demo
+credentials-file: /Users/<USER>/.cloudflared/<TUNNEL-ID>.json
+
+ingress:
+  - hostname: haema-demo.cogniiq.de
+    service: http://127.0.0.1:3000
+  - service: http_status:404

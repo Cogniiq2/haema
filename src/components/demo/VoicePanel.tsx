@@ -39,6 +39,9 @@ const ERROR_LABEL: Record<string, string> = {
   denied: "Mikrofonfreigabe erforderlich", nomic: "Kein Mikrofon gefunden", busy: "Mikrofon belegt", timeout: "Verbindung nicht zustande gekommen",
 };
 const CONNECT_TIMEOUT_MS = 20_000;
+// Frees the server-side conversation slot reserved for this browser when a
+// start is cancelled or fails before the first heartbeat.
+const release = () => { void fetch("/api/voice/heartbeat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: false }), keepalive: true }).catch(() => undefined); };
 
 export default function VoicePanel({ configured, profile, onLiveChange }: {
   configured: boolean | null; profile: TestProfile | null; onLiveChange?: (live: boolean) => void;
@@ -90,12 +93,12 @@ export default function VoicePanel({ configured, profile, onLiveChange }: {
   useEffect(() => () => { try { endSession(); } catch { /* not connected */ } }, [endSession]);
 
   const fail = useCallback((code: string) => {
-    attempt.current++; busy.current = false;
+    attempt.current++; busy.current = false; release();
     setErrorCode(code in ERRORS ? code : "network"); setPhase("error");
   }, []);
 
   const hangUp = useCallback(() => {
-    attempt.current++; busy.current = false;
+    attempt.current++; busy.current = false; release();
     try { endSession(); } catch { /* ignore */ }
     setErrorCode(null); setPhase("ended"); setAudioOpen(false);
   }, [endSession]);
@@ -294,13 +297,16 @@ export default function VoicePanel({ configured, profile, onLiveChange }: {
           <q lang={p.lang}>{p.q}</q>
           <button className="icon-btn" onClick={() => void copy()} aria-label="Beispielsatz kopieren" title="Kopieren">{copied ? <Check /> : <Copy />}</button>
         </div>
-        {profile && (
-          <p className="profile">
-            <span className="k">Ihr fiktives Testprofil</span>
+        {profile ? (
+          <p className="profile" aria-label="Ihre fiktiven Zugangsdaten">
+            <span className="k">Ihre fiktiven Zugangsdaten für bestehende Termine</span>
             <span>{profile.name}</span>
             <span>Spendernummer <b className="tnum">{profile.number.replace("DEMO-", "")}</b></span>
             <span>Geburtsdatum <b className="tnum">{profile.birth}</b></span>
+            <span className="hint">Als Erstspender nennen Sie keine Daten. Sie erhalten automatisch ein fiktives Profil.</span>
           </p>
+        ) : (
+          <p className="profile-note">Als Erstspender nennen Sie keine Daten. Sie erhalten automatisch ein fiktives Profil.</p>
         )}
       </div>
       <p className="ws-foot"><b>Bitte verwenden Sie ausschließlich fiktive Spenderdaten.</b> Konzeptdemonstration von Cogniiq. Keine Anbindung an produktive Haema-Systeme.</p>

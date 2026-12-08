@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { addDays } from "../time";
 import { ANCHOR_DAY, getMeta, type DB } from "./db";
-import { readEvidence, writeEvidence } from "./evidence";
+import { readCandidates, readEvidence, verifiedVoice, verifyVoiceCandidates, writeEvidence } from "./evidence";
 import { activeVoiceCount, voiceConfigured } from "./voice";
 
 export type ReadyState = "ready" | "not_configured" | "not_tested" | "unavailable";
@@ -65,6 +65,7 @@ export async function runProbes(db: DB) {
       writeEvidence(db, "probe_webhook_unauth", { ok: u.status === 401, status: u.status });
     }
   }
+  await verifyVoiceCandidates(db, { force: true });
   writeEvidence(db, "probes_run");
 }
 
@@ -132,11 +133,18 @@ export function readiness(db: DB): { items: ReadyItem[]; fixtures: ReturnType<ty
   const pr = readEvidence(db, "probes_run");
   add("last_check", "Letzte Verbindungsprüfung", pr ? "ready" : "not_tested", pr ? "Zeitpunkt der letzten ausgeführten Prüfung" : "Noch keine Prüfung ausgeführt", pr?.at);
 
-  const vt = readEvidence(db, "voice_tool_call"), vc = readEvidence(db, "voice_commit");
-  add("voice_tool_call", "Werkzeugaufruf aus echtem Sprachgespräch", vt ? "ready" : "not_tested",
-    vt ? `Zuletzt: ${String(vt.tool)}` : "Noch kein Aufruf aus einem über diese Seite geführten Gespräch beobachtet", vt?.at);
-  add("voice_commit", "Termin per Sprachgespräch gespeichert", vc ? "ready" : "not_tested",
-    vc ? `Zuletzt: ${String(vc.reference ?? vc.kind)}` : "Noch kein per Gespräch bestätigter Vorgang beobachtet", vc?.at);
+  // Live voice: green only after ElevenLabs confirmed the conversation. Local
+  // observations (browser report + committed tool call) are candidates only.
+  const verified = verifiedVoice(db);
+  const cands = readCandidates(db);
+  const pending = cands.filter((c) => c.result !== "verified" && c.result !== "rejected").length;
+  const rejected = cands.filter((c) => c.result === "rejected").length;
+  add("voice_commit", "Echtes Sprachgespräch hat einen Termin gespeichert", verified ? "ready" : "not_tested",
+    verified ? `Von ElevenLabs bestätigt · Agent ${String(verified.agent_id)} · ${String(verified.reference ?? verified.kind ?? "")}`
+      : !voiceConfigured() ? "Nicht prüfbar ohne Agent-ID und Zugangsdaten. Lokale Beobachtungen zählen nicht."
+      : pending > 0 ? `${pending} lokal beobachtete Buchung(en) warten auf Bestätigung durch ElevenLabs. „Verbindungen prüfen“ ausführen.`
+      : rejected > 0 ? `${rejected} Beobachtung(en) von ElevenLabs nicht bestätigt (kein Gespräch dieses Agenten). Echte Probe erforderlich.`
+      : "Noch kein per Sprachgespräch gespeicherter Termin. Vollständige Probe mit dem echten Agenten erforderlich.", verified?.at);
 
   return { items, fixtures: fx, activeConversations: activeVoiceCount(), baseUrl: hasBase ? baseUrl() : null, checkedAt: new Date().toISOString() };
 }

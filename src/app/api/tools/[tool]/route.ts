@@ -14,7 +14,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ tool: string }
   const auth = req.headers.get("authorization") || "";
   if (token.length < 24) return NextResponse.json({ ok: false, error: { code: "NOT_CONFIGURED" } }, { status: 503, headers: noStore });
   if (!rateLimit(`tools:${clientIp(req)}`, 240, 60_000)) return NextResponse.json({ ok: false, error: { code: "RATE_LIMITED" } }, { status: 429, headers: noStore });
-  if (!auth.startsWith("Bearer ") || !(await safeEqual(auth.slice(7), token))) {
+  // "Bearer <token>" is the documented form; the bare token is accepted too, so a
+  // workspace secret holding only the token works as the header value.
+  const presented = auth.startsWith("Bearer ") ? auth.slice(7) : auth;
+  if (!presented || !(await safeEqual(presented, token))) {
     return NextResponse.json({ ok: false, error: { code: "UNAUTHORIZED" } }, { status: 401, headers: noStore });
   }
   const raw = await req.text();

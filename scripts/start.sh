@@ -79,7 +79,16 @@ elif ! command -v cloudflared >/dev/null; then
   warn "cloudflared is not installed: brew install cloudflared"
 else
   if [ -f "$RUN_DIR/tunnel.pid" ] && kill -0 "$(cat "$RUN_DIR/tunnel.pid")" 2>/dev/null; then ok "Tunnel already running"; else
-    nohup cloudflared tunnel --no-autoupdate run --url "$LOCAL" "$TUNNEL" >"$RUN_DIR/tunnel.log" 2>&1 &
+    CFG="$(val CLOUDFLARED_CONFIG)"; CFG="${CFG/#\~/$HOME}"; CFG="${CFG:-$HOME/.cloudflared/$TUNNEL.yml}"
+    if [ -f "$CFG" ]; then
+      # Config file pins hostname → 127.0.0.1:$PORT and answers 404 for anything else.
+      grep -q "127.0.0.1:$PORT" "$CFG" || die "$CFG does not route to 127.0.0.1:$PORT. Fix the ingress service or PORT."
+      ok "Tunnel config: $CFG"
+      nohup cloudflared tunnel --no-autoupdate --config "$CFG" run "$TUNNEL" >"$RUN_DIR/tunnel.log" 2>&1 &
+    else
+      warn "No tunnel config at $CFG: using --url (see deploy/cloudflared/haema-demo.yml.example)"
+      nohup cloudflared tunnel --no-autoupdate run --url "$LOCAL" "$TUNNEL" >"$RUN_DIR/tunnel.log" 2>&1 &
+    fi
     echo $! >"$RUN_DIR/tunnel.pid"
   fi
   if [ -n "$BASE_URL" ]; then
