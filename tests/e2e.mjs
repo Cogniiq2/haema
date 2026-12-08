@@ -53,7 +53,26 @@ ok(await page.locator(".vstate").innerText() === "Sprachassistent noch nicht ver
 await page.click("text=Gespräch starten"); await page.waitForSelector(".notice");
 ok((await page.locator(".notice").innerText()).includes("ausschließlich fiktive Spenderdaten"), "synthetic-data reminder shown before microphone request");
 await page.click("text=Verstanden, Gespräch starten"); await page.waitForSelector(".vnote.err");
-ok((await page.locator(".vnote.err").innerText()).includes("noch nicht eingerichtet"), "missing voice credentials → clear degraded state, no fake session");
+ok((await page.locator(".vnote.err").innerText()).includes("noch nicht verbunden"), "missing voice credentials → clear degraded state, no fake session");
+ok(await page.locator(".vcontrols button:has-text('Gespräch neu starten')").isEnabled(), "failed start leaves a working restart control (not stuck in connecting)");
+// Attendee view: own synthetic profile, onboarding copy, no presenter material.
+const demoHtml = await page.content();
+ok(/Erleben Sie den digitalen Spenderservice im persönlichen Gespräch/.test(demoHtml) && /auf Deutsch oder Englisch/.test(demoHtml) && /ausschließlich fiktive Spenderdaten/.test(demoHtml), "attendee onboarding lines present");
+ok(await page.locator(".scen-tabs button").count() === 5 && demoHtml.includes("Ich hätte gerne einen Termin am Montag nach der Arbeit."), "five suggested phrases offered");
+const myProfile = await page.locator(".profile").innerText();
+ok(/11\d\d/.test(myProfile) && !/DEMO-100\d|1990-03-14|14\.03\.1990/.test(demoHtml), "attendee sees only their own test profile, no presenter credentials", myProfile.replace(/\n/g, " "));
+await page.keyboard.press("Shift+P"); await page.waitForTimeout(300);
+ok(await page.locator(".drawer").count() === 0 && await page.locator("[aria-label^='Moderationsnotizen']").count() === 0, "attendee has no presenter drawer or presenter controls");
+const viewerApi = await page.evaluate(async () => [(await fetch("/api/admin/readiness")).status, (await fetch("/api/admin/backup", { method: "POST" })).status]);
+ok(viewerApi[0] === 403 && viewerApi[1] === 403, "attendee cannot read readiness or create backups (403)");
+const second = await browser.newContext(); const p2 = await second.newPage();
+await p2.goto(base + "/login?next=/demo"); await p2.fill("#pw", "view-pass"); await p2.click("button[type=submit]"); await p2.waitForURL(base + "/demo");
+const otherProfile = await p2.locator(".profile").innerText();
+ok(otherProfile !== myProfile, "a second attendee browser receives a different test profile", otherProfile.replace(/\n/g, " "));
+await second.close();
+await page.click("[aria-label='Audioeinstellungen']"); await page.waitForSelector(".notice.audio");
+ok(await page.locator(".notice.audio input[type=range]").count() === 1, "audio settings offer playback volume");
+await page.click("[aria-label='Audioeinstellungen schließen']");
 await page.screenshot({ path: `${S}/state-voice-unconfigured.png` });
 
 // ── Primary demonstration flow through the real tool endpoints ──
@@ -126,21 +145,59 @@ await page.waitForSelector(".banner", { state: "detached", timeout: 8000 });
 await page.waitForTimeout(2500);
 ok(await page.locator(".toast").count() === 0 && await page.locator(".fresh[data-s=ok]").count() === 1 && await page.locator(".timeline li").count() === eventsBefore, "recovery resynchronises without duplicate notifications");
 
-// ── Presenter drawer + admin ──
-await page.keyboard.press("Shift+P"); await page.waitForSelector(".drawer");
-ok((await page.locator(".drawer").innerText()).includes("DEMO-1001"), "presenter drawer (Shift+P) shows synthetic test profiles");
-await page.screenshot({ path: `${S}/state-presenter-drawer.png` });
-await page.keyboard.press("Escape");
+// ── Voice evidence: only a conversation id reported by a logged-in browser counts ──
 const admin = await browser.newContext({ viewport: { width: 1440, height: 900 } }); const ap = await admin.newPage();
 await ap.goto(base + "/admin"); await ap.fill("#pw", "admin-pass"); await ap.click("button[type=submit]"); await ap.waitForURL(base + "/admin");
-await ap.waitForSelector(".kv");
+await ap.waitForSelector(".ready li[data-s]");
+const item = async (key) => (await ap.evaluate(() => fetch("/api/admin/readiness").then((r) => r.json()))).items.find((i) => i.key === key);
+ok((await item("voice_tool_call")).state === "not_tested" && (await item("voice_commit")).state === "not_tested", "scripted webhook calls alone are not shown as voice evidence");
+ok((await item("db")).state === "ready" && (await item("probe_signed_url")).state === "not_configured" && (await item("probe_public")).state === "not_configured", "readiness: database verified; ElevenLabs and public address honestly 'not configured'");
+ok((await item("fixtures")).detail.includes("verändert"), "readiness reports that the dataset differs from the initial fixtures");
+const probed = await ap.evaluate(() => fetch("/api/admin/readiness", { method: "POST" }).then((r) => r.json()));
+ok(probed.items.find((i) => i.key === "last_check").state === "ready" && probed.items.find((i) => i.key === "probe_signed_url").state === "not_configured", "connection check runs and does not turn unconfigured items green");
+const liveConv = "conv_live_" + Date.now();
+await page.evaluate((id) => fetch("/api/voice/heartbeat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: true, conversationId: id }) }), liveConv);
+await tool("get_centers", { conversation_id: liveConv });
+ok((await item("voice_tool_call")).state === "ready", "tool call for a browser-reported conversation is recorded as voice evidence");
+await page.evaluate((id) => fetch("/api/voice/heartbeat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: false, conversationId: id }) }), liveConv);
+const backup = await ap.evaluate(() => fetch("/api/admin/backup", { method: "POST" }).then((r) => r.json()));
+ok(backup.ok === true && /^backups\/haema-demo-\d{8}-\d{6}\.db$/.test(backup.file), "admin backup writes a database copy on the server", backup.file);
+for (const path of ["/data/haema-demo.db", "/haema-demo.db", "/data/backups/" + backup.file.split("/")[1], "/.env.local", "/config/presentation.json"]) {
+  const r = await fetch(base + path, { redirect: "manual" }); if (r.status !== 307) { ok(false, `${path} is not served`, String(r.status)); }
+}
+const authed = await ap.evaluate(async (paths) => Promise.all(paths.map(async (p) => (await fetch(p)).status)), ["/data/haema-demo.db", "/.env.local", "/config/presentation.json"]);
+ok(authed.every((c) => c === 404), "database file, env file and config are not downloadable, even when logged in", authed.join(","));
+
+// ── Contract: every documented example request is accepted over HTTP ──
+const contract = JSON.parse(readFileSync(new URL("../integrations/elevenlabs/server-tools.json", import.meta.url), "utf8"));
+let contractOk = 0;
+for (const t of contract.tools) {
+  const r = await fetch(`${base}${t.path}`, { method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" }, body: JSON.stringify({ ...t.examples.success.request, ...(t.dynamic_variables.length ? { conversation_id: "conv_contract_" + Date.now() } : {}) }) });
+  const b = await r.json();
+  if (r.status === 200 && typeof b.ok === "boolean" && (b.ok || b.error?.code in t.error_codes)) contractOk++; else console.log("   contract mismatch:", t.name, r.status, JSON.stringify(b).slice(0, 160));
+}
+ok(contractOk === 13, "all 13 documented tool routes answer 200 with the documented envelope", `${contractOk}/13`);
+ok((await fetch(base + "/api/tools/not_a_tool", { method: "POST", headers: { Authorization: `Bearer ${TOKEN}` } })).status === 404, "unknown tool name → 404");
+
+// ── Presenter drawer + command center (admin role) ──
+const ad = await admin.newPage(); await ad.goto(base + "/demo"); await ad.waitForSelector(".lanes");
+ok(await ad.locator(".profile").count() === 0, "presenter view shows no attendee profile card");
+await ad.keyboard.press("Shift+P"); await ad.waitForSelector(".drawer");
+ok((await ad.locator(".drawer").innerText()).includes("DEMO-1001"), "presenter drawer (Shift+P) shows the presenter test profiles");
+await ad.screenshot({ path: `${S}/state-presenter-drawer.png` });
+await ad.close();
+await ap.reload(); await ap.waitForSelector(".ready li[data-s]");
+ok(await ap.locator(".steps li").count() === 9 && await ap.locator(".checks input").count() === 9 && (await ap.locator(".cc-cols").innerText()).includes("1101"), "command center shows 9-step guide, rehearsal checklist and all test profiles");
+await ap.click(".checks label >> nth=0"); await ap.reload(); await ap.waitForSelector(".checks");
+ok(await ap.locator(".checks input").first().isChecked(), "rehearsal checklist is kept in this browser");
 ok(await ap.locator("button:has-text('Zurücksetzen')").isDisabled(), "reset button disabled without typed confirmation");
-await ap.fill(".danger input", "ZURÜCKSETZEN"); await ap.click("button:has-text('Zurücksetzen')"); await ap.waitForSelector(".danger [role=status]");
-ok((await ap.locator(".danger [role=status]").innerText()).includes("nicht möglich"), "reset refused while agent activity is recent (409)");
+await ap.fill(".danger input", "ZURÜCKSETZEN"); await ap.click("button:has-text('Zurücksetzen')"); await ap.waitForSelector(".admin p[role=status]");
+ok((await ap.locator(".admin p[role=status]").innerText()).includes("nicht möglich"), "reset refused while agent activity is recent (409)");
 await ap.screenshot({ path: `${S}/state-admin.png` });
 console.log("waiting 21 s for the activity guard…"); await ap.waitForTimeout(21000);
 await ap.fill(".danger input", "ZURÜCKSETZEN"); await ap.click("button:has-text('Zurücksetzen')");
-await ap.waitForFunction(() => document.querySelector(".danger [role=status]")?.textContent.includes("zurückgesetzt"), null, { timeout: 8000 });
+await ap.waitForFunction(() => document.querySelector(".admin p[role=status]")?.textContent.includes("zurückgesetzt"), null, { timeout: 8000 });
+ok((await item("fixtures")).detail.includes("Ausgangszustand") && (await item("voice_tool_call")).state === "ready", "reset restores the initial fixtures and keeps recorded evidence");
 await page.waitForFunction(() => document.querySelectorAll(".timeline li").length === 0, null, { timeout: 8000 });
 ok(await page.locator(".toast").count() === 0 && await page.locator(".who.voice").count() === 0, "after admin reset the live view returns to the seed state without change notifications");
 ok(errors.length === 0, "no browser console/page errors", errors.join(" | "));

@@ -176,6 +176,24 @@ export const TEST_DONORS = [
   { number: "DEMO-1004", first: "John", last: "Sample", birth: "1992-01-30" },
 ] as const;
 
+/** Attendee test donors: returning donors, each seeded with one plasma
+ *  appointment so every attendee can book, reschedule and cancel independently. */
+export const ATTENDEE_DONORS = [
+  { number: "DEMO-1101", first: "Clara", last: "Beispiel", birth: "1988-04-12" },
+  { number: "DEMO-1102", first: "Jonas", last: "Probe", birth: "1991-09-03" },
+  { number: "DEMO-1103", first: "Lena", last: "Muster", birth: "1983-06-27" },
+  { number: "DEMO-1104", first: "David", last: "Sample", birth: "1995-02-18" },
+  { number: "DEMO-1105", first: "Nora", last: "Testmann", birth: "1979-12-09" },
+  { number: "DEMO-1106", first: "Felix", last: "Demo", birth: "1990-08-21" },
+] as const;
+
+/** Server-generated aliases for profiles registered by voice. Names spoken by
+ *  a caller are never written to the database. */
+export const VOICE_ALIASES = [
+  "Robin Beispiel", "Kim Muster", "Alex Probe", "Sascha Testmann", "Toni Demo", "Jona Sample",
+  "Luca Beispiel", "Mika Muster", "Noa Probe", "Charlie Testmann", "Juli Demo", "Eli Sample",
+] as const;
+
 const FILLER = [
   "Jonas Weber", "Lea Hoffmann", "Tim Schulze", "Marie Krüger", "Paul Lehmann", "Sophie Braun",
   "Felix Richter", "Laura Wolf", "Noah Schäfer", "Emma Neumann", "Ben Zimmermann", "Mia Hartmann",
@@ -232,7 +250,7 @@ function seed(db: DB) {
 
   const insDonor = db.prepare(
     "INSERT INTO donors(donor_number,first_name,last_name,birth_date,origin,created_at) VALUES (?,?,?,?,'seed',?)");
-  for (const d of TEST_DONORS) insDonor.run(d.number, d.first, d.last, d.birth, ts);
+  for (const d of [...TEST_DONORS, ...ATTENDEE_DONORS]) insDonor.run(d.number, d.first, d.last, d.birth, ts);
   const fillerIds: number[] = [];
   FILLER.forEach((n, i) => {
     const [first, last] = n.split(" ") as [string, string];
@@ -259,6 +277,18 @@ function seed(db: DB) {
       }
     }
   }
+  // One existing plasma appointment per attendee profile, on the two days after
+  // the pinned fixture days so the main scenario stays untouched.
+  const free = db.prepare(`SELECT s.id, s.day FROM slots s JOIN centers c ON c.id = s.center_id
+    WHERE s.day IN (?, ?) AND s.donation_type = 'plasma'
+      AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.slot_id = s.id AND a.status = 'confirmed')
+    ORDER BY s.starts_at, c.sort`).all(addDays(ANCHOR_DAY(), 6), addDays(ANCHOR_DAY(), 7)) as unknown as { id: number; day: string }[];
+  const donorId = db.prepare("SELECT id FROM donors WHERE donor_number = ?");
+  ATTENDEE_DONORS.forEach((d, i) => {
+    const slot = free[i * 2] ?? free[i]; // every second free slot keeps alternatives for rescheduling
+    if (!slot) return;
+    insAppt.run(`HD-${ref++}`, (donorId.get(d.number) as { id: number }).id, slot.id, slot.day, ts, ts);
+  });
   setMeta(db, "seeded_at", ts);
   setMeta(db, "next_reference", String(ref + 400));
   setMeta(db, "next_donor_number", "3001");
@@ -301,15 +331,19 @@ export function openDatabase(path: string): DB {
 
 const TABLES = ["events", "callbacks", "requests", "pending_actions", "verifications", "appointments", "slots", "donors", "centers"];
 
-/** Restores the deterministic synthetic dataset. Atomic. */
+/** Restores the deterministic synthetic dataset. Atomic. Evidence of earlier
+ *  checks and rehearsals (meta keys "ev_*" / "keep_*") is not demo data and survives. */
 export function resetDatabase(db: DB) {
   tx(db, () => {
     const resets = Number(getMeta(db, "reset_count") ?? "0") + 1;
     const version = Number(getMeta(db, "version") ?? "0") + 1;
+    const kept = db.prepare("SELECT key, value FROM meta WHERE substr(key, 1, 3) = 'ev_' OR substr(key, 1, 5) = 'keep_'").all() as unknown as { key: string; value: string }[];
     for (const t of TABLES) db.exec(`DELETE FROM ${t}`);
     db.exec("DELETE FROM sqlite_sequence WHERE name='events'");
     db.exec("DELETE FROM meta");
     seed(db);
+    for (const k of kept) setMeta(db, k.key, k.value);
+    setMeta(db, "ev_last_reset", now().toISOString());
     setMeta(db, "reset_count", String(resets));
     setMeta(db, "version", String(version));
   });

@@ -70,7 +70,9 @@ export function sameOrigin(req: Request): boolean {
   }
   try {
     const host = new URL(origin).host;
-    const allowed = [req.headers.get("x-forwarded-host"), req.headers.get("host"), process.env.DEMO_ORIGIN_HOSTNAME].filter(Boolean);
+    let publicHost: string | null = null;
+    try { publicHost = process.env.HAEMA_DEMO_BASE_URL ? new URL(process.env.HAEMA_DEMO_BASE_URL).host : null; } catch { /* ignore malformed value */ }
+    const allowed = [req.headers.get("x-forwarded-host"), req.headers.get("host"), process.env.DEMO_ORIGIN_HOSTNAME, publicHost].filter(Boolean);
     return allowed.includes(host);
   } catch { return false; }
 }

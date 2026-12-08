@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { addDays, berlinDay, berlinLocal, formatDayDe, parseDay, parseTime, timeOf, weekdayDe, weekdayEn } from "../time";
 import { DONATION_LABEL_DE, DONATION_LABEL_EN, type DonationType } from "../types";
-import { bumpVersion, demoDays, getMeta, now, setMeta, tx, type DB } from "./db";
+import { bumpVersion, demoDays, getMeta, now, setMeta, tx, VOICE_ALIASES, type DB } from "./db";
 
 export class Biz extends Error {
   constructor(public code: string, public messageDe: string, public hint?: string, public extra?: Record<string, unknown>) {
@@ -197,41 +197,45 @@ function upcomingFor(db: DB, donorId: number) {
 }
 
 // ── 4 · register_new_donor ──────────────────────────────────────────────────
+// Synthetic-data rule: the name a caller says is used only to address them in
+// the response. The database stores a server-generated alias instead.
 const NAME_RE = /^[\p{L}][\p{L} '\-]{0,38}[\p{L}]$/u;
 export function registerNewDonor(db: DB, a: Args) {
   const conv = conversationId(a);
-  const first = String(a.first_name ?? "").trim(), last = String(a.last_name ?? "").trim();
+  const spoken = String(a.first_name ?? "").trim();
+  const salutation = NAME_RE.test(spoken) ? spoken : null;
   const birth = parseDay(a.birth_date);
-  if (!NAME_RE.test(first) || !NAME_RE.test(last)) throw new Biz("INVALID_NAME", "Vor- und Nachname werden benötigt.", "first_name and last_name are required (letters only).");
   if (!birth) throw new Biz("INVALID_BIRTH_DATE", "Das Geburtsdatum konnte nicht gelesen werden.", "birth_date must be YYYY-MM-DD.");
   const age = (now().getTime() - new Date(`${birth}T00:00:00Z`).getTime()) / 31_557_600_000;
   if (age < 18 || age > 100) throw new Biz("BIRTH_DATE_OUT_OF_RANGE", "Für die Registrierung in der Demonstration ist ein Alter ab 18 Jahren erforderlich.", "Do not make any medical eligibility statement. Offer a callback by staff.");
+  const notice = {
+    is_first_time_donor: true,
+    next_step: "First-time donors book donation_type 'ersttermin'. The caller is now verified for this conversation.",
+    data_notice: "Synthetic test profile. The spoken name is not stored; the profile is saved under a generated alias.",
+  };
   return tx(db, () => {
     const existing = db.prepare("SELECT * FROM donors WHERE registered_conversation = ?").get(conv) as DonorRow | undefined;
     if (existing) {
-      if (existing.first_name !== first || existing.last_name !== last || existing.birth_date !== birth) {
+      if (existing.birth_date !== birth) {
         return fail("ALREADY_REGISTERED", "In diesem Gespräch wurde bereits ein Testprofil angelegt.", `Existing profile: ${existing.donor_number}. Only one registration per conversation.`);
       }
-      return { ok: true as const, replayed: true, registered: true, donor_number: existing.donor_number, first_name: first, last_name: last, is_first_time_donor: true };
+      return { ok: true as const, replayed: true, registered: true, donor_number: existing.donor_number, first_name: salutation, profile_alias: `${existing.first_name} ${existing.last_name}`, ...notice };
     }
     const count = (db.prepare("SELECT COUNT(*) AS n FROM donors WHERE origin = 'voice'").get() as { n: number }).n;
     if (count >= MAX_VOICE_DONORS) return fail("REGISTRATION_LIMIT", "In der Demonstration können aktuell keine weiteren Testprofile angelegt werden.", "Demo registration limit reached; the dataset must be reset by the presenter.");
     const n = Number(getMeta(db, "next_donor_number") ?? "3001");
     setMeta(db, "next_donor_number", String(n + 1));
     const number = `DEMO-${n}`;
+    const [aliasFirst, aliasLast] = VOICE_ALIASES[(n - 3001) % VOICE_ALIASES.length]!.split(" ") as [string, string];
     const r = db.prepare(`INSERT INTO donors(donor_number, first_name, last_name, birth_date, is_first_time, origin, registered_conversation, created_at)
-      VALUES (?,?,?,?,1,'voice',?,?)`).run(number, first, last, birth, conv, iso());
+      VALUES (?,?,?,?,1,'voice',?,?)`).run(number, aliasFirst, aliasLast, birth, conv, iso());
     const donorId = Number(r.lastInsertRowid);
     db.prepare(`INSERT INTO verifications(conversation_id, donor_id, failed_attempts, verified_at, expires_at) VALUES (?,?,0,?,?)
       ON CONFLICT(conversation_id) DO UPDATE SET donor_id = excluded.donor_id, failed_attempts = 0, verified_at = excluded.verified_at, expires_at = excluded.expires_at`)
       .run(conv, donorId, iso(), plusIso(VERIFICATION_TTL_MIN() * 60_000));
     db.prepare("INSERT INTO events(type, donor_id, data, created_at) VALUES ('donor_registered', ?, '{}', ?)").run(donorId, iso());
     bumpVersion(db);
-    return {
-      ok: true as const, registered: true, donor_number: number, first_name: first, last_name: last, is_first_time_donor: true,
-      next_step: "First-time donors book donation_type 'ersttermin'. The caller is now verified for this conversation.",
-      data_notice: "Synthetic test profile inside the demonstration system only.",
-    };
+    return { ok: true as const, registered: true, donor_number: number, first_name: salutation, profile_alias: `${aliasFirst} ${aliasLast}`, ...notice };
   });
 }
 

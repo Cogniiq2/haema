@@ -10,7 +10,9 @@
     "test": "node --import tsx --test tests/*.test.ts",
     "provision:agent": "node scripts/provision-agent.mjs",
     "setup": "node scripts/setup-env.mjs",
-    "test:e2e": "node tests/e2e.mjs"
+    "test:e2e": "node tests/e2e.mjs",
+    "contracts:build": "node --import tsx scripts/build-tool-contracts.ts",
+    "demo": "bash scripts/start.sh"
   },
   "engines": {
     "node": ">=22.13"

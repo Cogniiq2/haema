@@ -313,3 +313,113 @@ test("dashboard version changes with every committed mutation; reset restores th
   assert.equal(call(db, "get_donor_appointments", { conversation_id: c }).error.code, "NOT_VERIFIED");
   assert.equal(call(db, "check_availability", { center: "gohlis", date: MON, donation_type: "plasma", earliest_time: "16:00" }).count, 1);
 });
+
+// ── Release audit additions ─────────────────────────────────────────────────
+test("cross-session isolation: a conversation cannot read, change or confirm another conversation's data", () => {
+  const db = fresh(), a = conv(), b = conv(), c = conv();
+  verify(db, a);
+  const booked = book(db, a, slot(db, "gohlis", MON, "16:30"));
+  const ref = booked.appointment.reference as string;
+  const pendingA = call(db, "prepare_cancellation", { conversation_id: a, appointment_reference: ref });
+  assert.equal(pendingA.ok, true);
+  // b: never verified. Knows the reference and the action id, gets nothing.
+  assert.equal(call(db, "get_donor_appointments", { conversation_id: b }).error.code, "NOT_VERIFIED");
+  assert.equal(call(db, "prepare_cancellation", { conversation_id: b, appointment_reference: ref }).error.code, "NOT_VERIFIED");
+  assert.equal(call(db, "confirm_action", { conversation_id: b, action_id: pendingA.action_id }).error.code, "ACTION_NOT_FOUND");
+  assert.equal(call(db, "get_transaction_status", { conversation_id: b, action_id: pendingA.action_id }).error.code, "ACTION_NOT_FOUND");
+  // c: verified as a different donor. Foreign appointment looks exactly like a missing one.
+  verify(db, c, "1002", "1985-07-22");
+  assert.equal(call(db, "get_donor_appointments", { conversation_id: c }).count, 0);
+  assert.equal(call(db, "prepare_cancellation", { conversation_id: c, appointment_reference: ref }).error.code, "APPOINTMENT_NOT_FOUND");
+  assert.equal(call(db, "prepare_reschedule", { conversation_id: c, appointment_reference: ref, new_slot_id: slot(db, "markt", TUE, "14:15") }).error.code, "APPOINTMENT_NOT_FOUND");
+  assert.equal(call(db, "confirm_action", { conversation_id: c, action_id: pendingA.action_id }).error.code, "ACTION_NOT_FOUND");
+  // c without action id confirms only its own (non-existent) action.
+  assert.equal(call(db, "confirm_action", { conversation_id: c }).error.code, "ACTION_NOT_FOUND");
+  // a's appointment and pending action are untouched.
+  assert.equal(call(db, "get_donor_appointments", { conversation_id: a }).appointments[0].reference, ref);
+  assert.equal(call(db, "get_transaction_status", { conversation_id: a, action_id: pendingA.action_id }).status, "pending");
+});
+
+test("cross-session isolation: verifying the same donor in a second conversation does not expose the first one's pending action", () => {
+  const db = fresh(), a = conv(), b = conv();
+  verify(db, a); verify(db, b);
+  const p = call(db, "prepare_booking", { conversation_id: a, slot_id: slot(db, "gohlis", MON, "16:30") });
+  assert.equal(call(db, "confirm_action", { conversation_id: b, action_id: p.action_id }).error.code, "ACTION_NOT_FOUND");
+  assert.equal(call(db, "confirm_action", { conversation_id: b }).error.code, "ACTION_NOT_FOUND");
+  assert.equal(call(db, "confirm_action", { conversation_id: a, action_id: p.action_id }).result, "booked");
+});
+
+test("cancellation replay: capacity is released exactly once and only after the commit", () => {
+  const db = fresh(), a = conv(), b = conv();
+  const s = slot(db, "gohlis", MON, "16:30");
+  verify(db, a); verify(db, b, "1002", "1985-07-22");
+  const booked = book(db, a, s);
+  const before = activeCount(db);
+  const p = call(db, "prepare_cancellation", { conversation_id: a, appointment_reference: booked.appointment.reference });
+  // Prepared but not confirmed: the place is still taken.
+  assert.equal(call(db, "prepare_booking", { conversation_id: b, slot_id: s }).error.code, "SLOT_FULL");
+  const c1 = call(db, "confirm_action", { conversation_id: a, action_id: p.action_id }, "idem-cancel-1");
+  const c2 = call(db, "confirm_action", { conversation_id: a, action_id: p.action_id }, "idem-cancel-1");
+  const c3 = call(db, "confirm_action", { conversation_id: a, action_id: p.action_id });
+  assert.equal(c1.result, "cancelled"); assert.equal(c2.replayed, true); assert.equal(c3.replayed, true);
+  assert.equal(activeCount(db), before - 1);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM events WHERE type='appointment_cancelled'").get() as R).n, 1);
+  // The released place can now be booked once, and a late replay does not cancel the new booking.
+  assert.equal(book(db, b, s).result, "booked");
+  assert.equal(call(db, "confirm_action", { conversation_id: a, action_id: p.action_id }).replayed, true);
+  assert.equal(activeCount(db), before);
+  assert.equal(call(db, "get_transaction_status", { conversation_id: a, action_id: p.action_id }).committed, true);
+});
+
+test("spoken names are never persisted: voice registrations are stored under a generated alias", () => {
+  const db = fresh(), c = conv();
+  const r = call(db, "register_new_donor", { conversation_id: c, first_name: "Zacharias", last_name: "Echtmann", birth_date: "1994-02-11" });
+  assert.equal(r.ok, true); assert.equal(r.first_name, "Zacharias"); assert.ok(r.profile_alias);
+  const dump = JSON.stringify([db.prepare("SELECT * FROM donors").all(), db.prepare("SELECT * FROM events").all(), db.prepare("SELECT * FROM requests").all(), db.prepare("SELECT * FROM pending_actions").all()]);
+  assert.ok(!dump.includes("Zacharias") && !dump.includes("Echtmann"));
+  const row = db.prepare("SELECT first_name, last_name, is_synthetic FROM donors WHERE donor_number = ?").get(r.donor_number) as R;
+  assert.equal(`${row.first_name} ${row.last_name}`, r.profile_alias); assert.equal(row.is_synthetic, 1);
+  // No name at all is fine, too.
+  assert.equal(call(db, "register_new_donor", { conversation_id: conv(), birth_date: "1990-01-01" }).ok, true);
+});
+
+test("attendee test profiles: distinct returning donors, each with one movable plasma appointment; fixtures untouched", () => {
+  const db = fresh();
+  const profiles = [["1101", "1988-04-12"], ["1102", "1991-09-03"], ["1103", "1983-06-27"], ["1104", "1995-02-18"], ["1105", "1979-12-09"], ["1106", "1990-08-21"]] as const;
+  const refs = new Set<string>();
+  for (const [n, birth] of profiles) {
+    const c = conv(), v = verify(db, c, n, birth);
+    assert.equal(v.upcoming_appointments.length, 1, n);
+    assert.equal(v.upcoming_appointments[0].donation_type, "plasma");
+    refs.add(v.upcoming_appointments[0].reference);
+  }
+  assert.equal(refs.size, profiles.length);
+  // Two attendees act at the same time without touching each other.
+  const a = conv(), b = conv();
+  verify(db, a, "1101", "1988-04-12"); verify(db, b, "1102", "1991-09-03");
+  const pa = call(db, "prepare_reschedule", { conversation_id: a, new_slot_id: slot(db, "gohlis", MON, "16:30") });
+  const pb = call(db, "prepare_reschedule", { conversation_id: b, new_slot_id: slot(db, "gohlis", MON, "16:30") });
+  assert.equal(pa.ok, true); assert.equal(pb.ok, true);
+  const ra = call(db, "confirm_action", { conversation_id: a, action_id: pa.action_id });
+  const rb = call(db, "confirm_action", { conversation_id: b, action_id: pb.action_id });
+  assert.equal(ra.result, "rescheduled"); assert.equal(rb.error.code, "SLOT_FULL");
+  assert.equal(call(db, "get_donor_appointments", { conversation_id: b }).count, 1); // b keeps the original appointment
+  // Pinned fixtures of the main scenario.
+  assert.equal(call(db, "check_availability", { center: "connewitz", date: MON, donation_type: "plasma", earliest_time: "16:00" }).available_slots[0].time, "17:15");
+  assert.equal(call(db, "check_availability", { center: "markt", date: TUE, donation_type: "plasma", earliest_time: "14:00", latest_time: "15:00" }).available_slots[0].time, "14:15");
+});
+
+test("reset restores the dataset but keeps check evidence; it does not run on open", () => {
+  const dir = mkdtempSync(join(tmpdir(), "haema-")), path = join(dir, "t.db");
+  let db = openDatabase(path);
+  const c = conv(); verify(db, c);
+  const ref = book(db, c, slot(db, "gohlis", MON, "16:30")).appointment.reference;
+  db.prepare("INSERT INTO meta(key,value) VALUES ('ev_probe_public','{\"ok\":true}')").run();
+  db.close();
+  db = openDatabase(path); // restart: data persists, nothing is reseeded
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM appointments WHERE reference = ?").get(ref) as R).n, 1);
+  resetDatabase(db);
+  assert.equal((db.prepare("SELECT COUNT(*) n FROM appointments WHERE reference = ?").get(ref) as R).n, 0);
+  assert.equal((db.prepare("SELECT value FROM meta WHERE key='ev_probe_public'").get() as R).value, '{"ok":true}');
+  db.close(); rmSync(dir, { recursive: true, force: true });
+});

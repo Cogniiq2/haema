@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { clientIp, noStore, rateLimit, safeEqual } from "@/lib/server/auth";
 import { db } from "@/lib/server/db";
+import { recordToolCall } from "@/lib/server/evidence";
 import { runTool } from "@/lib/server/tools";
+import { isBrowserConversation } from "@/lib/server/voice";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,6 +30,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ tool: string }
     }
   }
   const { tool } = await ctx.params;
+  // Optional hardening: accept tool calls only for conversations that an
+  // authenticated browser on this site has opened (see docs/ELEVENLABS_FINAL_SETUP.md).
+  if (process.env.HAEMA_REQUIRE_BROWSER_CONVERSATION === "1" && "conversation_id" in args && !isBrowserConversation(args.conversation_id)) {
+    return NextResponse.json({ ok: false, error: { code: "CONVERSATION_NOT_REGISTERED", message: "Dieses Gespräch wurde nicht über die Demonstrationsseite gestartet.", agent_hint: "Tool calls are only accepted for conversations started on the private demo website." } }, { status: 403, headers: noStore });
+  }
   const out = runTool(db(), tool, args, req.headers.get("idempotency-key"));
+  if (out.status === 200) recordToolCall(db(), tool, args, out.body);
   return NextResponse.json(out.body, { status: out.status, headers: noStore });
 }

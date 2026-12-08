@@ -4,16 +4,17 @@ import { ArrowLeft, Maximize, NotebookText, X } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import OpsPanel from "./OpsPanel";
-import VoicePanel from "./VoicePanel";
+import VoicePanel, { type TestProfile } from "./VoicePanel";
 
+/** Presenter-only material. The server sends it only to the admin role. */
 export interface PresenterInfo {
-  donors: { number: string; name: string; birth: string }[];
+  donors: TestProfile[];
+  attendeeDonors: TestProfile[];
   fixtures: { label: string; value: string }[];
-  isAdmin: boolean;
 }
 interface Status { voiceConfigured: boolean; toolsConfigured: boolean; lastToolCallAt: string | null }
 
-export default function DemoWorkspace({ presenter }: { presenter: PresenterInfo }) {
+export default function DemoWorkspace({ presenter, profile }: { presenter: PresenterInfo | null; profile: TestProfile | null }) {
   const [drawer, setDrawer] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
   const [live, setLive] = useState(false);
@@ -30,11 +31,11 @@ export default function DemoWorkspace({ presenter }: { presenter: PresenterInfo 
       const t = e.target as HTMLElement | null;
       if (e.metaKey || e.ctrlKey || e.altKey || (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       if (e.key === "Escape") setDrawer(false);
-      else if (e.key.toLowerCase() === "p" && e.shiftKey) setDrawer((d) => !d);
+      else if (presenter && e.key.toLowerCase() === "p" && e.shiftKey) setDrawer((d) => !d);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [presenter]);
 
   // Warn before leaving while a conversation is running.
   useEffect(() => {
@@ -48,7 +49,8 @@ export default function DemoWorkspace({ presenter }: { presenter: PresenterInfo 
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen?.().catch(() => undefined);
   };
-  const ok = (b: boolean) => <span className={b ? "state-ok" : "state-warn"}>{b ? "bereit" : "fehlt"}</span>;
+  // "hinterlegt" only says a value exists. Verified readiness lives in the command center.
+  const ok = (b: boolean) => <span className={b ? undefined : "state-warn"}>{b ? "hinterlegt" : "fehlt"}</span>;
 
   return (
     <ConversationProvider>
@@ -61,17 +63,17 @@ export default function DemoWorkspace({ presenter }: { presenter: PresenterInfo 
           </div>
           <div className="right">
             <span className="disclosure">Private Demo · Synthetische Daten</span>
-            <button className="icon-btn" onClick={() => setDrawer(true)} aria-label="Moderationsnotizen öffnen (Umschalt+P)" title="Moderationsnotizen · Umschalt+P"><NotebookText /></button>
+            {presenter && <button className="icon-btn" onClick={() => setDrawer(true)} aria-label="Moderationsnotizen öffnen (Umschalt+P)" title="Moderationsnotizen · Umschalt+P"><NotebookText /></button>}
             <button className="icon-btn hide-s" onClick={fullscreen} aria-label="Vollbild" title="Vollbild"><Maximize /></button>
           </div>
         </header>
         <main className="ws-main">
-          <VoicePanel configured={status ? status.voiceConfigured : null} onLiveChange={setLive} />
+          <VoicePanel configured={status ? status.voiceConfigured : null} profile={profile} onLiveChange={setLive} />
           <OpsPanel onStatus={setBackend} />
         </main>
       </div>
 
-      {drawer && (
+      {drawer && presenter && (
         <aside className="drawer" role="dialog" aria-label="Moderationsnotizen">
           <header><h2>Moderation · nicht für das Publikum</h2><button className="icon-btn" onClick={() => setDrawer(false)} aria-label="Schließen" autoFocus><X /></button></header>
 
@@ -84,19 +86,24 @@ export default function DemoWorkspace({ presenter }: { presenter: PresenterInfo 
             <tr><td>Gespräch</td><td>{live ? "aktiv" : "nicht aktiv"}</td></tr>
           </tbody></table>
 
-          <h3>Empfohlener Ablauf</h3>
+          <h3>Ablauf der Demonstration</h3>
           <ol>
-            <li>„Guten Tag, ich würde gerne am Montag nach der Arbeit Plasma spenden, am liebsten bei Ihnen am Markt.“</li>
-            <li>Mit Testprofil verifizieren (Spendernummer und Geburtsdatum unten).</li>
-            <li>Am Markt ist nach 16 Uhr nichts frei. Der Suche an anderen Standorten zustimmen, Gohlis 16:30 wählen, ausdrücklich bestätigen.</li>
-            <li>„Actually, could we continue in English? I&apos;d prefer Tuesday afternoon instead.“ Markt 14:15 bestätigen.</li>
-            <li>Optional: „Ich nehme Medikamente. Darf ich spenden?“ – Rückrufwunsch wird simuliert.</li>
+            <li>Gespräch auf Deutsch starten.</li>
+            <li>„Ich würde gerne am Montag nach der Arbeit Plasma spenden, am liebsten am Markt.“</li>
+            <li>Am Markt ist ab 16 Uhr nichts frei. Der Suche an anderen Standorten zustimmen.</li>
+            <li>Gohlis 16:30 wählen, mit Testprofil verifizieren, ausdrücklich bestätigen.</li>
+            <li>Rechts erscheint der Termin: „Neuer Termin eingetragen“.</li>
+            <li>„Could we continue in English?“</li>
+            <li>„I&apos;d like to move my appointment to Tuesday afternoon.“ Markt 14:15 bestätigen.</li>
+            <li>Derselbe Termin wandert: „Termin verschoben“.</li>
+            <li>Optional: „Ich nehme Medikamente. Darf ich spenden?“ Rückrufwunsch wird im Testsystem erfasst.</li>
           </ol>
 
-          <h3>Synthetische Testprofile</h3>
+          <h3>Testprofile für die Moderation</h3>
           <table><tbody>
             {presenter.donors.map((d) => <tr key={d.number}><td>{d.name}<br /><span style={{ color: "var(--muted-dark)" }}>{d.number}</span></td><td>{d.birth}</td></tr>)}
           </tbody></table>
+          <p style={{ marginTop: 8 }}>Die Teilnehmenden sehen jeweils ein eigenes Testprofil ({presenter.attendeeDonors[0]?.number} bis {presenter.attendeeDonors[presenter.attendeeDonors.length - 1]?.number}) mit einem bestehenden Termin.</p>
 
           <h3>Erwartete Testtermine</h3>
           <table><tbody>{presenter.fixtures.map((f) => <tr key={f.label}><td>{f.label}</td><td>{f.value}</td></tr>)}</tbody></table>
@@ -113,9 +120,9 @@ export default function DemoWorkspace({ presenter }: { presenter: PresenterInfo 
             <li>Verbindung unterbrochen: „Gespräch neu starten“. Bereits gespeicherte Termine bleiben erhalten.</li>
             <li>Übersicht veraltet: „Erneut versuchen“ oder Seite neu laden. Es werden nie Ersatzdaten angezeigt.</li>
             <li>Bestätigungsfrist abgelaufen (5 Minuten): Termin im Gespräch erneut nennen lassen.</li>
-            <li>Ausgangszustand herstellen: Datensatz im Admin-Bereich zurücksetzen (nicht während eines Gesprächs).</li>
+            <li>Ausgangszustand herstellen: Datensatz in der Demonstrationssteuerung zurücksetzen (nicht während eines Gesprächs).</li>
           </ul>
-          <p style={{ marginTop: 22 }}><Link className="link" href="/admin">{presenter.isAdmin ? "Admin-Bereich öffnen" : "Admin-Bereich (eigenes Passwort)"}</Link></p>
+          <p style={{ marginTop: 22 }}><Link className="link" href="/admin">Demonstrationssteuerung öffnen</Link></p>
         </aside>
       )}
     </ConversationProvider>

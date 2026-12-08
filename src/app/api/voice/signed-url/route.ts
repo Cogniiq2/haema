@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { clientIp, noStore, rateLimit, sameOrigin } from "@/lib/server/auth";
-import { voiceConfigured } from "@/lib/server/voice";
+import { activeVoiceCount, voiceConfigured } from "@/lib/server/voice";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -10,6 +10,9 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   if (!sameOrigin(req)) return NextResponse.json({ error: "forbidden" }, { status: 403, headers: noStore });
   if (!rateLimit(`signed:${clientIp(req)}`, 6, 60_000)) return NextResponse.json({ error: "rate_limited" }, { status: 429, headers: noStore });
+  // Respect the workspace concurrency limit instead of failing mid-connect.
+  const max = Number(process.env.HAEMA_MAX_CONCURRENT_CONVERSATIONS || 3);
+  if (activeVoiceCount() >= max) return NextResponse.json({ error: "busy_agents" }, { status: 429, headers: noStore });
   if (!voiceConfigured()) return NextResponse.json({ error: "not_configured" }, { status: 503, headers: noStore });
   try {
     const r = await fetch(`https://api.elevenlabs.io/v1/convai/conversation/get-signed-url?agent_id=${encodeURIComponent(process.env.HAEMA_DEMO_AGENT_ID!)}`, {
