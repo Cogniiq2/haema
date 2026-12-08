@@ -20,6 +20,8 @@ export interface DashAppointment {
   type: DonationType; centerId: number; centerName: string;
   startsAt: string; day: string; slotId: number;
   status: "confirmed" | "cancelled";
+  /** true when the appointment was created through the assistant in this dataset (has a booking event) */
+  live: boolean;
   rescheduled: boolean; previous: { centerName: string; startsAt: string } | null;
   createdAt: string; updatedAt: string;
 }

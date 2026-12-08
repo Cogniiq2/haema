@@ -17,7 +17,8 @@ export function dashboardSnapshot(db: DB): DashboardData {
 
   const apptRows = db.prepare(`SELECT a.id, a.reference, a.status, a.slot_id, a.created_at, a.updated_at,
       d.first_name, d.last_name, d.origin, s.starts_at, s.day, s.donation_type, c.id AS center_id, c.name AS center_name,
-      ps.starts_at AS prev_starts_at, pc.name AS prev_center
+      ps.starts_at AS prev_starts_at, pc.name AS prev_center,
+      EXISTS (SELECT 1 FROM events e WHERE e.appointment_id = a.id AND e.type = 'appointment_booked') AS live
     FROM appointments a JOIN donors d ON d.id = a.donor_id JOIN slots s ON s.id = a.slot_id JOIN centers c ON c.id = s.center_id
     LEFT JOIN slots ps ON ps.id = a.previous_slot_id LEFT JOIN centers pc ON pc.id = ps.center_id
     ORDER BY s.starts_at, c.sort`).all() as unknown as Record<string, string | number | null>[];
@@ -25,7 +26,7 @@ export function dashboardSnapshot(db: DB): DashboardData {
     id: r.id as number, reference: r.reference as string, donor: alias(r.first_name as string, r.last_name as string),
     donorOrigin: r.origin as "seed" | "voice", type: r.donation_type as DonationType, centerId: r.center_id as number,
     centerName: r.center_name as string, startsAt: r.starts_at as string, day: r.day as string, slotId: r.slot_id as number,
-    status: r.status as "confirmed" | "cancelled", rescheduled: r.prev_starts_at !== null,
+    status: r.status as "confirmed" | "cancelled", live: r.live === 1, rescheduled: r.prev_starts_at !== null,
     previous: r.prev_starts_at ? { centerName: r.prev_center as string, startsAt: r.prev_starts_at as string } : null,
     createdAt: r.created_at as string, updatedAt: r.updated_at as string,
   }));
